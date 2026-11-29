@@ -251,3 +251,18 @@ Notes:
 - The clawback/return memo scan covers the last 50 issuer transactions (demo scope), consistent with `submitPayment`.
 - `getPosition` reads the per-investor accounts introduced by this task. An existing database created before `0005` keeps its old global-account subscribe postings, so a pre-existing position would read as 0 — the demo and tests start from a fresh database.
 - The redeem position check runs after the idempotency key is reserved (so an insufficient balance leaves a durable `FAILED` order, matching the task's expected outcome) rather than before it.
+
+## Task 6 follow-up — resume guard for the redeem position check (mirrors 5c)
+
+Agent: complete — awaiting reviewer verdict.
+
+Scope:
+- `runRedeemSaga` and `burn()` now take a `resuming` flag; `redeem.order.ts` passes `resuming = !reserved.value.created`. When resuming, `burn()` skips the `getPosition` insufficient-shares short-circuit and proceeds straight to the clawback so memo idempotency can reuse a landed `${id}:burn` transaction instead of failing the order.
+- Fresh orders keep the position check, so `insufficient shares → FAILED` still holds (that test is unchanged and green).
+
+Verification:
+- `pnpm test`: 27 files / 126 tests pass. New test: the investor holds exactly 100 USTBL and redeems 100, the clawback lands with its hash lost while the order is still `PENDING`, the resumed request reuses the burn memo, the payout completes, and the order ends `SETTLED` with `burnTxHash = pending-burn` — not `FAILED` — with only one clawback and one payout submitted.
+- `pnpm typecheck`: all 7 workspace packages pass; `noUncheckedIndexedAccess` + `strict` unchanged.
+
+Notes:
+- The ledger posts only at settlement, so for a single redemption the position is still exactly the pre-redeem value when the request resumes; the new test would pass with the check in place as well. The flag is the 5c-style guarantee that a stale ledger can never block a resume whose chain memo already exists — the position check now applies only to fresh orders.

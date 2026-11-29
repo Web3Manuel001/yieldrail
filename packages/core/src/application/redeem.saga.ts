@@ -15,15 +15,21 @@ async function burn(
   deps: RedeemOrderDeps,
   order: Order,
   wallet: string,
+  resuming: boolean,
 ): Promise<Result<Order, AppError>> {
-  const position = deps.ledger.getPosition(order.investorId, USTBL);
-  if (!position.ok) return position;
-  if (position.value < order.sharesMinor) {
-    return fail(
-      deps,
-      order,
-      new AppError('INSUFFICIENT_FUNDS', 'Investor holds insufficient USTBL'),
-    );
+  // On a fresh order the ledger position must cover the shares. On resume the
+  // clawback may already have landed with a lost hash, so the memo scan has to
+  // win over a position check the ledger has not caught up with yet.
+  if (!resuming) {
+    const position = deps.ledger.getPosition(order.investorId, USTBL);
+    if (!position.ok) return position;
+    if (position.value < order.sharesMinor) {
+      return fail(
+        deps,
+        order,
+        new AppError('INSUFFICIENT_FUNDS', 'Investor holds insufficient USTBL'),
+      );
+    }
   }
 
   const clawed = await deps.chain.clawback(
@@ -155,6 +161,7 @@ export async function runRedeemSaga(
   deps: RedeemOrderDeps,
   order: Order,
   wallet: string,
+  resuming = false,
 ): Promise<Result<RedeemOrderResult, AppError>> {
   let current = order;
 
@@ -169,7 +176,7 @@ export async function runRedeemSaga(
   }
 
   if (current.status === 'PENDING') {
-    const burned = await burn(deps, current, wallet);
+    const burned = await burn(deps, current, wallet, resuming);
     if (!burned.ok) return burned;
     current = burned.value;
   }
@@ -179,7 +186,7 @@ export async function runRedeemSaga(
     if (!decision.ok) return decision;
 
     if (decision.value === 'retry') {
-      const burned = await burn(deps, current, wallet);
+      const burned = await burn(deps, current, wallet, resuming);
       if (!burned.ok) return burned;
       current = burned.value;
     }
