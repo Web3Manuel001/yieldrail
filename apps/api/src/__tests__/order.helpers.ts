@@ -7,6 +7,7 @@ export const PRODUCT_ID = 'USTBL';
 
 export interface OrderDto {
   id: string;
+  kind: string;
   status: string;
   usdcAmountMinor: string;
   sharesMinor: string;
@@ -15,6 +16,8 @@ export interface OrderDto {
   collectTxHash: string | null;
   mintTxHash: string | null;
   refundTxHash: string | null;
+  burnTxHash: string | null;
+  payoutTxHash: string | null;
 }
 
 export function postOrder(
@@ -31,6 +34,24 @@ export function postOrder(
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
       usdcAmount,
+    },
+  });
+}
+
+export function postRedeem(
+  harness: Harness,
+  idempotencyKey: string,
+  sharesAmount = '40',
+) {
+  return harness.app.inject({
+    method: 'POST',
+    url: '/v1/orders',
+    headers: { 'idempotency-key': idempotencyKey },
+    payload: {
+      kind: 'redeem',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      sharesAmount,
     },
   });
 }

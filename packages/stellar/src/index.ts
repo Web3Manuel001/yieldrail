@@ -48,6 +48,11 @@ export {
   type SubmitPaymentResult,
 } from './operations/submit-payment';
 export {
+  clawback,
+  type ClawbackInput,
+  type ClawbackResult,
+} from './operations/clawback';
+export {
   getBalance,
   type GetBalanceInput,
 } from './operations/get-balance';

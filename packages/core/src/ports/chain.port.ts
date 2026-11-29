@@ -17,9 +17,18 @@ export interface ChainPort {
    * WITHOUT re-submitting (closes the crash-before-hash-record window).
    */
   submitPayment(from: string, to: string, asset: string, amount: Stroops, memo?: string): Promise<Result<string, AppError>>;
-  clawback(from: string, asset: string, amount: Stroops): Promise<Result<string, AppError>>;
+  /**
+   * Claw back `amount` of `asset` from `from`. The asset issuer signs the
+   * operation. `memo` makes the leg idempotent like `submitPayment`.
+   */
+  clawback(from: string, asset: string, amount: Stroops, memo?: string): Promise<Result<string, AppError>>;
   getBalance(account: string, asset: string): Promise<Result<Stroops, AppError>>;
   /** Look up a tx by hash so a saga can resume without blindly re-paying. */
   getTransactionStatus(txHash: string): Promise<Result<TxStatus, AppError>>;
+  /**
+   * Read-only scan for a successful transaction submitted by `from` carrying
+   * `memo`. Returns its hash, or null when no match exists. Never submits.
+   */
+  findPaymentByMemo(from: string, memo: string): Promise<Result<string | null, AppError>>;
   streamPayments(handler: (p: ChainPayment) => void): { stop(): void };
 }

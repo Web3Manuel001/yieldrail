@@ -3,15 +3,16 @@ import { err, ok, type Result } from '../shared/result';
 import type { OrderStatus } from './order';
 
 /**
- * Pure order state machine. PENDING collects, COLLECTING confirms the collect
- * transaction, and MINTING confirms the share mint/redemption. SETTLED, FAILED,
- * REFUNDED, and SUSPENSE are terminal.
+ * Pure order state machine. Subscriptions collect then mint; redemptions burn
+ * then pay out. SETTLED, FAILED, REFUNDED, and SUSPENSE are terminal.
  */
 const ALLOWED_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> =
   {
-    PENDING: ['COLLECTING', 'FAILED'],
+    PENDING: ['COLLECTING', 'BURNING', 'FAILED'],
     COLLECTING: ['MINTING', 'FAILED', 'REFUNDED', 'SUSPENSE'],
     MINTING: ['SETTLED', 'FAILED', 'REFUNDED', 'SUSPENSE'],
+    BURNING: ['PAYING', 'FAILED', 'REFUNDED', 'SUSPENSE'],
+    PAYING: ['SETTLED', 'REFUNDED', 'SUSPENSE'],
     SETTLED: [],
     FAILED: [],
     REFUNDED: [],

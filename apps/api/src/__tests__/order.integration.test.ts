@@ -243,6 +243,56 @@ describe('subscribe order API', () => {
     expect(h.submitted).toHaveLength(3);
   });
 
+  it('finalizes REFUNDED instead of minting when a refund already landed', async () => {
+    const h = start();
+    await onboard(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-refund-guard', {
+      kind: 'subscribe',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+
+    const orderId = reserved.value.order.id;
+    const collecting = h.container.orderRepository.updateStatus(
+      orderId,
+      'COLLECTING',
+      { collectTxHash: 'collect-tx' },
+    );
+    if (!collecting.ok) throw collecting.error;
+
+    h.seedTransaction({
+      hash: 'collect-tx',
+      source: h.investor.publicKey,
+      memo: `${orderId}:collect`,
+      successful: true,
+    });
+    h.seedTransaction({
+      hash: 'refund-tx',
+      source: h.issuer.publicKey,
+      memo: `${orderId}:refund`,
+      successful: true,
+    });
+
+    const response = await postOrder(h, 'idem-refund-guard');
+    expect(response.statusCode).toBe(409);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-refund-guard',
+    );
+    if (!stored.ok) throw stored.error;
+    expect(stored.value?.status).toBe('REFUNDED');
+    expect(stored.value?.refundTxHash).toBe('refund-tx');
+    expect(stored.value?.mintTxHash).toBeNull();
+    // Onboarding only: the collect was seeded and no mint was submitted.
+    expect(h.submitted).toHaveLength(1);
+  });
+
   it('requires an existing, eligible investor', async () => {
     const h = start();
 

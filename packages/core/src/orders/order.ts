@@ -7,15 +7,17 @@ export const ORDER_KINDS = ['subscribe', 'redeem'] as const;
 export type OrderKind = (typeof ORDER_KINDS)[number];
 
 /**
- * Order lifecycle. PENDING collects the investor leg, COLLECTING holds the
- * collect transaction, MINTING holds the mint/redemption transaction, and the
- * remaining statuses are terminal outcomes. SUSPENSE means a compensation
- * failed and reconciliation must resolve it manually.
+ * Order lifecycle. A subscription moves PENDING -> COLLECTING -> MINTING; a
+ * redemption moves PENDING -> BURNING -> PAYING. SETTLED, FAILED, REFUNDED,
+ * and SUSPENSE are terminal outcomes. SUSPENSE means a compensation failed and
+ * reconciliation must resolve it manually.
  */
 export const ORDER_STATUSES = [
   'PENDING',
   'COLLECTING',
   'MINTING',
+  'BURNING',
+  'PAYING',
   'SETTLED',
   'FAILED',
   'REFUNDED',
@@ -37,6 +39,8 @@ export interface Order {
   readonly collectTxHash: string | null;
   readonly mintTxHash: string | null;
   readonly refundTxHash: string | null;
+  readonly burnTxHash: string | null;
+  readonly payoutTxHash: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -128,6 +132,8 @@ export function createOrder(input: CreateOrderInput): Result<Order, AppError> {
       collectTxHash: null,
       mintTxHash: null,
       refundTxHash: null,
+      burnTxHash: null,
+      payoutTxHash: null,
       createdAt: createdAtIso,
       updatedAt: createdAtIso,
     }),

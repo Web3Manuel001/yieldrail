@@ -110,18 +110,18 @@ describe('subscribe order failure paths', () => {
     });
     expect(noKey.statusCode).toBe(400);
 
-    const redeem = await h.app.inject({
+    const unsupported = await h.app.inject({
       method: 'POST',
       url: '/v1/orders',
-      headers: { 'idempotency-key': 'idem-redeem' },
+      headers: { 'idempotency-key': 'idem-unsupported' },
       payload: {
-        kind: 'redeem',
+        kind: 'transfer',
         investorId: INVESTOR_ID,
         productId: PRODUCT_ID,
         usdcAmount: '100',
       },
     });
-    expect(redeem.statusCode).toBe(400);
+    expect(unsupported.statusCode).toBe(400);
     expect(h.submitted).toHaveLength(1);
   });
 });

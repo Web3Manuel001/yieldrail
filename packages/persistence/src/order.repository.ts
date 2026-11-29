@@ -81,7 +81,7 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
         const info = this.db
           .prepare(
             `INSERT INTO orders (${ORDER_COLUMNS})
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(idempotency_key) DO NOTHING`,
           )
           .run(
@@ -98,6 +98,8 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
             order.collectTxHash,
             order.mintTxHash,
             order.refundTxHash,
+            order.burnTxHash,
+            order.payoutTxHash,
             order.createdAt,
             order.updatedAt,
           );
@@ -141,10 +143,14 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     const collectTxHash = cleanHash(patch.collectTxHash);
     const mintTxHash = cleanHash(patch.mintTxHash);
     const refundTxHash = cleanHash(patch.refundTxHash);
+    const burnTxHash = cleanHash(patch.burnTxHash);
+    const payoutTxHash = cleanHash(patch.payoutTxHash);
     if (
       collectTxHash === null ||
       mintTxHash === null ||
-      refundTxHash === null
+      refundTxHash === null ||
+      burnTxHash === null ||
+      payoutTxHash === null
     ) {
       return err(
         new AppError('VALIDATION', 'Order transaction hash cannot be blank'),
@@ -178,6 +184,8 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
                     collect_tx_hash = COALESCE(?, collect_tx_hash),
                     mint_tx_hash = COALESCE(?, mint_tx_hash),
                     refund_tx_hash = COALESCE(?, refund_tx_hash),
+                    burn_tx_hash = COALESCE(?, burn_tx_hash),
+                    payout_tx_hash = COALESCE(?, payout_tx_hash),
                     updated_at = ?
               WHERE id = ?`,
           )
@@ -186,6 +194,8 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
             collectTxHash ?? null,
             mintTxHash ?? null,
             refundTxHash ?? null,
+            burnTxHash ?? null,
+            payoutTxHash ?? null,
             now.toISOString(),
             id,
           );

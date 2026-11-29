@@ -24,6 +24,8 @@ export interface UpdateOrderStatusPatch {
   readonly collectTxHash?: string;
   readonly mintTxHash?: string;
   readonly refundTxHash?: string;
+  readonly burnTxHash?: string;
+  readonly payoutTxHash?: string;
 }
 
 /** Persistence boundary for order orchestration. */

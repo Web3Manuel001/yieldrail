@@ -1,14 +1,46 @@
-import type { Order } from '../orders/order';
-import type { DomainEvent } from '../ports/event-bus.port';
+import type { Order, OrderKind } from '../orders/order';
+import type { ClockPort } from '../ports/clock.port';
+import type { DomainEvent, EventBusPort } from '../ports/event-bus.port';
 import type { AppError } from '../shared/errors';
-import type {
-  OrderFailedPayload,
-  ReconBreakPayload,
-  SubscribeOrderDeps,
-} from './subscribe.order';
+
+/** Minimal dependencies needed to publish saga outcome events. */
+export interface SagaEventDeps {
+  readonly events: EventBusPort;
+  readonly clock: ClockPort;
+}
+
+export interface OrderSettledPayload {
+  readonly kind: OrderKind;
+  readonly orderId: string;
+  readonly investorId: string;
+  readonly productId: string;
+  readonly usdcAmountMinor: string;
+  readonly sharesMinor: string;
+  readonly navScaled: string;
+  readonly collectTxHash: string;
+  readonly mintTxHash: string;
+  readonly burnTxHash: string;
+  readonly payoutTxHash: string;
+}
+
+export interface OrderFailedPayload {
+  readonly orderId: string;
+  readonly investorId: string;
+  readonly productId: string;
+  readonly status: 'FAILED' | 'REFUNDED';
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface ReconBreakPayload {
+  readonly orderId: string;
+  readonly investorId: string;
+  readonly usdcAmountMinor: string;
+  readonly message: string;
+}
 
 export async function publishFailure(
-  deps: SubscribeOrderDeps,
+  deps: SagaEventDeps,
   order: Order,
   status: 'FAILED' | 'REFUNDED',
   cause: AppError,
@@ -34,7 +66,7 @@ export async function publishFailure(
 }
 
 export async function publishReconBreak(
-  deps: SubscribeOrderDeps,
+  deps: SagaEventDeps,
   order: Order,
   cause: AppError,
 ): Promise<void> {

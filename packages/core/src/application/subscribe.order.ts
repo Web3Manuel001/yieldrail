@@ -29,32 +29,11 @@ export interface SubscribeOrderResult {
   readonly order: Order;
 }
 
-export interface OrderSettledPayload {
-  readonly orderId: string;
-  readonly investorId: string;
-  readonly productId: string;
-  readonly usdcAmountMinor: string;
-  readonly sharesMinor: string;
-  readonly navScaled: string;
-  readonly collectTxHash: string;
-  readonly mintTxHash: string;
-}
-
-export interface OrderFailedPayload {
-  readonly orderId: string;
-  readonly investorId: string;
-  readonly productId: string;
-  readonly status: 'FAILED' | 'REFUNDED';
-  readonly code: string;
-  readonly message: string;
-}
-
-export interface ReconBreakPayload {
-  readonly orderId: string;
-  readonly investorId: string;
-  readonly usdcAmountMinor: string;
-  readonly message: string;
-}
+export type {
+  OrderFailedPayload,
+  OrderSettledPayload,
+  ReconBreakPayload,
+} from './order.events';
 
 export interface SubscribeOrderDeps {
   readonly orders: OrderRepositoryPort;
