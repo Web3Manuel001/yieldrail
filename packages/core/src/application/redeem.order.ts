@@ -118,6 +118,11 @@ export class RedeemOrder {
       }
     }
 
-    return runRedeemSaga(this.deps, order, investor.walletAddress);
+    return runRedeemSaga(
+      this.deps,
+      order,
+      investor.walletAddress,
+      !reserved.value.created,
+    );
   }
 }

@@ -178,6 +178,49 @@ describe('redeem order API', () => {
     expect(h.submitted).toHaveLength(4);
   });
 
+  it('resumes a PENDING redeem whose clawback landed with a lost hash', async () => {
+    const h = start();
+    await subscribed(h);
+
+    // The investor holds exactly the shares being redeemed.
+    const position = h.container.orderRepository.reserve(
+      'idem-burn-pending',
+      {
+        kind: 'redeem',
+        investorId: INVESTOR_ID,
+        productId: PRODUCT_ID,
+        usdcAmountMinor: parseUnits('100'),
+        sharesMinor: parseUnits('100'),
+        navScaled: 10_000_000n,
+        remainderMinor: 0n,
+      },
+    );
+    if (!position.ok) throw position.error;
+    expect(position.value.created).toBe(true);
+    expect(position.value.order.status).toBe('PENDING');
+
+    // The clawback landed on chain but the crash lost its hash, so the order
+    // is still PENDING when the request resumes.
+    const orderId = position.value.order.id;
+    h.seedTransaction({
+      hash: 'pending-burn',
+      source: h.issuer.publicKey,
+      memo: `${orderId}:burn`,
+      successful: true,
+    });
+
+    const response = await postRedeem(h, 'idem-burn-pending', '100');
+    expect(response.statusCode).toBe(200);
+
+    const order = orderOf(response);
+    expect(order.status).toBe('SETTLED');
+    expect(order.burnTxHash).toBe('pending-burn');
+    expect(order.payoutTxHash).toBe('tx-4');
+    // Onboarding, subscribe collect + mint, payout only: the clawback memo was
+    // reused rather than failing the position check or clawing back twice.
+    expect(h.submitted).toHaveLength(4);
+  });
+
   it('finalizes REFUNDED when a return already landed instead of paying out', async () => {
     const h = start();
     await subscribed(h);
