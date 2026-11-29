@@ -2,7 +2,9 @@ import {
   AppError,
   err,
   ok,
+  stroops,
   type LedgerPort,
+  type PostRedeemLedgerInput,
   type PostSubscribeLedgerInput,
   type Result,
   type Stroops,
@@ -19,19 +21,12 @@ import {
 const USDC = 'USDC';
 const USTBL = 'USTBL';
 
-const ACCOUNTS: readonly AccountSeed[] = [
-  { id: 'investor_cash.USDC', type: 'ASSET', owner: 'investor', asset: USDC },
+const ISSUER_ACCOUNTS: readonly AccountSeed[] = [
   {
     id: 'issuer_clearing.USDC',
     type: 'LIABILITY',
     owner: 'issuer',
     asset: USDC,
-  },
-  {
-    id: 'investor_position.USTBL',
-    type: 'ASSET',
-    owner: 'investor',
-    asset: USTBL,
   },
   {
     id: 'issuer_clearing.USTBL',
@@ -41,13 +36,40 @@ const ACCOUNTS: readonly AccountSeed[] = [
   },
 ];
 
+function cashAccount(investorId: string): string {
+  return `investor_cash.${investorId}.${USDC}`;
+}
+
+function positionAccount(investorId: string, asset: string): string {
+  return `investor_position.${investorId}.${asset}`;
+}
+
+function investorAccounts(investorId: string): readonly AccountSeed[] {
+  return [
+    {
+      id: cashAccount(investorId),
+      type: 'ASSET',
+      owner: 'investor',
+      asset: USDC,
+    },
+    {
+      id: positionAccount(investorId, USTBL),
+      type: 'ASSET',
+      owner: 'investor',
+      asset: USTBL,
+    },
+    ...ISSUER_ACCOUNTS,
+  ];
+}
+
 function subscribeLines(
+  investorId: string,
   usdcAmountMinor: Stroops,
   sharesMinor: Stroops,
 ): readonly JournalLineInput[] {
   return [
     {
-      accountId: 'investor_cash.USDC',
+      accountId: cashAccount(investorId),
       asset: USDC,
       direction: 'DEBIT',
       amountMinor: usdcAmountMinor,
@@ -59,7 +81,7 @@ function subscribeLines(
       amountMinor: usdcAmountMinor,
     },
     {
-      accountId: 'investor_position.USTBL',
+      accountId: positionAccount(investorId, USTBL),
       asset: USTBL,
       direction: 'DEBIT',
       amountMinor: sharesMinor,
@@ -73,28 +95,122 @@ function subscribeLines(
   ];
 }
 
+function redeemLines(
+  investorId: string,
+  usdcAmountMinor: Stroops,
+  sharesMinor: Stroops,
+): readonly JournalLineInput[] {
+  return [
+    {
+      accountId: 'issuer_clearing.USTBL',
+      asset: USTBL,
+      direction: 'DEBIT',
+      amountMinor: sharesMinor,
+    },
+    {
+      accountId: positionAccount(investorId, USTBL),
+      asset: USTBL,
+      direction: 'CREDIT',
+      amountMinor: sharesMinor,
+    },
+    {
+      accountId: 'issuer_clearing.USDC',
+      asset: USDC,
+      direction: 'DEBIT',
+      amountMinor: usdcAmountMinor,
+    },
+    {
+      accountId: cashAccount(investorId),
+      asset: USDC,
+      direction: 'CREDIT',
+      amountMinor: usdcAmountMinor,
+    },
+  ];
+}
+
 /** SQLite ledger adapter for order settlement. Idempotent per order. */
 export class SqliteLedgerAdapter implements LedgerPort {
   constructor(private readonly db: Db) {}
 
   postSubscribe(input: PostSubscribeLedgerInput): Result<void, AppError> {
-    const entryId = `subscribe:${input.orderId}`;
+    return this.post({
+      entryId: `subscribe:${input.orderId}`,
+      eventId: `order.settled:${input.orderId}`,
+      effectiveDate: input.effectiveDate,
+      ref: input.orderId,
+      lines: subscribeLines(
+        input.investorId,
+        input.usdcAmountMinor,
+        input.sharesMinor,
+      ),
+      accounts: investorAccounts(input.investorId),
+    });
+  }
+
+  postRedeem(input: PostRedeemLedgerInput): Result<void, AppError> {
+    return this.post({
+      entryId: `redeem:${input.orderId}`,
+      eventId: `order.redeemed:${input.orderId}`,
+      effectiveDate: input.effectiveDate,
+      ref: input.orderId,
+      lines: redeemLines(
+        input.investorId,
+        input.usdcAmountMinor,
+        input.sharesMinor,
+      ),
+      accounts: investorAccounts(input.investorId),
+    });
+  }
+
+  getPosition(
+    investorId: string,
+    asset: string,
+  ): Result<Stroops, AppError> {
+    const id = investorId.trim();
+    if (id === '') {
+      return err(new AppError('VALIDATION', 'Investor id is required'));
+    }
 
     try {
-      const result = postEntry(this.db, {
-        entryId,
-        eventId: `order.settled:${input.orderId}`,
-        effectiveDate: input.effectiveDate,
-        ref: input.orderId,
-        lines: subscribeLines(input.usdcAmountMinor, input.sharesMinor),
-        accounts: ACCOUNTS,
-      });
+      const row = this.db
+        .prepare(
+          `SELECT COALESCE(SUM(
+                    CASE WHEN l.direction = 'DEBIT'
+                         THEN l.amount_minor
+                         ELSE -l.amount_minor END
+                  ), 0) AS balance
+             FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.entry_id
+            WHERE e.posted = 1
+              AND l.account_id = ?
+              AND l.asset = ?`,
+        )
+        .get(positionAccount(id, asset), asset) as
+        | { balance: bigint }
+        | undefined;
+
+      return ok(stroops(row?.balance ?? 0n));
+    } catch (error) {
+      return err(mapSqliteError(error));
+    }
+  }
+
+  private post(input: {
+    entryId: string;
+    eventId: string;
+    effectiveDate: string;
+    ref: string;
+    lines: readonly JournalLineInput[];
+    accounts: readonly AccountSeed[];
+  }): Result<void, AppError> {
+    try {
+      const result = postEntry(this.db, input);
       if (result.ok) return ok(undefined);
 
       if (result.error.code === 'CONFLICT') {
         const existing = this.db
           .prepare('SELECT posted FROM journal_entries WHERE id = ?')
-          .get(entryId) as { posted: bigint } | undefined;
+          .get(input.entryId) as { posted: bigint } | undefined;
         if (existing?.posted === 1n) return ok(undefined);
       }
 

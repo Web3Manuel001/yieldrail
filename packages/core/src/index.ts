@@ -8,6 +8,7 @@ export * from './identity/policy';
 export * from './identity/passport';
 export * from './application/onboard-investor';
 export * from './application/subscribe.order';
+export * from './application/redeem.order';
 export * from './orders/order';
 export * from './orders/order-state';
 export type * from './ports/chain.port';

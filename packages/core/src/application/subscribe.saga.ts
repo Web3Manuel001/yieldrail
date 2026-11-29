@@ -2,12 +2,13 @@ import type { Order } from '../orders/order';
 import type { DomainEvent } from '../ports/event-bus.port';
 import { AppError } from '../shared/errors';
 import { err, ok, type Result } from '../shared/result';
+import type { OrderSettledPayload } from './order.events';
+import { publishFailure } from './order.events';
 import type {
-  OrderSettledPayload,
   SubscribeOrderDeps,
   SubscribeOrderResult,
 } from './subscribe.order';
-import { publishFailure, publishReconBreak } from './subscribe.saga.events';
+import { fail, refund } from './subscribe.saga.compensation';
 import { legMemo, recordedLeg } from './subscribe.saga.leg';
 
 const USDC = 'USDC';
@@ -66,6 +67,27 @@ async function mint(
     );
   }
 
+  // A prior refund means the USDC is already back with the investor. Minting
+  // now would pay them twice, so finalize the order as REFUNDED instead.
+  const priorRefund = await deps.chain.findPaymentByMemo(
+    deps.issuerAddress,
+    legMemo(order.id, 'refund'),
+  );
+  if (!priorRefund.ok) return priorRefund;
+  if (priorRefund.value !== null) {
+    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+      refundTxHash: priorRefund.value,
+    });
+    if (!updated.ok) return updated;
+
+    const cause = new AppError(
+      'CONFLICT',
+      'Order was already refunded before minting',
+    );
+    await publishFailure(deps, updated.value, 'REFUNDED', cause);
+    return err(cause);
+  }
+
   // An issuing account creates its own asset; it needs no trustline balance.
   const minted = await deps.chain.submitPayment(
     deps.issuerAddress,
@@ -111,6 +133,7 @@ async function settle(
     type: 'order.settled',
     occurredAt: now.toISOString(),
     payload: {
+      kind: settled.value.kind,
       orderId: settled.value.id,
       investorId: settled.value.investorId,
       productId: settled.value.productId,
@@ -119,6 +142,8 @@ async function settle(
       navScaled: settled.value.navScaled.toString(),
       collectTxHash: settled.value.collectTxHash ?? '',
       mintTxHash: settled.value.mintTxHash ?? '',
+      burnTxHash: settled.value.burnTxHash ?? '',
+      payoutTxHash: settled.value.payoutTxHash ?? '',
     },
   };
 
@@ -131,55 +156,6 @@ async function settle(
   }
 
   return ok({ order: settled.value });
-}
-
-async function fail(
-  deps: SubscribeOrderDeps,
-  order: Order,
-  cause: AppError,
-): Promise<Result<Order, AppError>> {
-  const failed = deps.orders.updateStatus(order.id, 'FAILED');
-  if (!failed.ok) return failed;
-
-  await publishFailure(deps, failed.value, 'FAILED', cause);
-  return err(cause);
-}
-
-async function refund(
-  deps: SubscribeOrderDeps,
-  order: Order,
-  wallet: string,
-  cause: AppError,
-): Promise<Result<Order, AppError>> {
-  const refunded = await deps.chain.submitPayment(
-    deps.issuerAddress,
-    wallet,
-    USDC,
-    order.usdcAmountMinor,
-    legMemo(order.id, 'refund'),
-  );
-
-  if (refunded.ok) {
-    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
-      refundTxHash: refunded.value,
-    });
-    if (!updated.ok) return updated;
-
-    await publishFailure(deps, updated.value, 'REFUNDED', cause);
-    return err(cause);
-  }
-
-  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE');
-  if (!suspended.ok) return suspended;
-
-  await publishReconBreak(deps, suspended.value, cause);
-  return err(
-    new AppError(
-      'CHAIN',
-      'Mint failed and the USDC refund could not be submitted',
-      refunded.error,
-    ),
-  );
 }
 
 /** Resume the compensatable saga from the order's persisted status. */

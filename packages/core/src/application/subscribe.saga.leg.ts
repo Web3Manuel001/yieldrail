@@ -2,7 +2,13 @@ import type { ChainPort, TxStatus } from '../ports/chain.port';
 import { AppError } from '../shared/errors';
 import { err, ok, type Result } from '../shared/result';
 
-export type SagaLeg = 'collect' | 'mint' | 'refund';
+export type SagaLeg =
+  | 'collect'
+  | 'mint'
+  | 'refund'
+  | 'burn'
+  | 'payout'
+  | 'return';
 
 /** What a recorded leg means for the next saga step. */
 export type LegDecision = 'confirmed' | 'retry';

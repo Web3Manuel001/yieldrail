@@ -222,3 +222,32 @@ Notes:
 - The memo scan covers the last 50 source transactions (demo scope); older legs rely on the recorded hash.
 - A crash after a successful refund but before recording `REFUNDED` remains out of scope. The refund memo makes a retried refund idempotent, but the saga still resumes from `COLLECTING`.
 - `HorizonGateway` transaction lookup methods are optional so existing mocks compile; the production wrapper always provides them.
+
+## Task 6 — Redeem saga, issuer clawback, and the subscribe refund guard
+
+Agent: complete — awaiting reviewer verdict.
+
+Scope:
+- **Crown-jewel ports extended (reviewer-approved, additive only).** `ChainPort` gains `clawback(from, asset, amount, memo?)` (issuer-signed, memo-idempotent like `submitPayment`) and read-only `findPaymentByMemo(from, memo): Result<string | null, AppError>` so refund/return guards can scan without moving funds. `LedgerPort` gains `postRedeem(input)` and `getPosition(investorId, asset)`. `UpdateOrderStatusPatch` gains `burnTxHash` / `payoutTxHash`. Existing method semantics are unchanged; `money.ts`, `result.ts`, `errors.ts`, and `0001_ledger.sql` are untouched.
+- **6A — subscribe refund guard.** `subscribe.saga.ts` `mint()` now scans the issuer's transactions for a successful `${id}:refund` memo before minting. If found it records `refundTxHash`, finalizes `REFUNDED`, publishes `order.failed`, and returns CONFLICT — no USTBL is minted. This closes the crash-after-refund-before-status window on resume.
+- **6B — issuer clawback.** New `packages/stellar/src/operations/clawback.ts` submits a Stellar `clawback` operation signed by the asset issuer, with the same memo idempotency as `submitPayment` (reuse a successful source+memo tx instead of clawing back twice). `StellarChainAdapter.clawback` replaces the `INTERNAL` stub and rejects a non-issuer signer before touching Horizon. USTBL already carries `AUTH_CLAWBACK_ENABLED`.
+- **6C — redeem saga.** `redeem.order.ts` validates investor (`NOT_FOUND`), eligibility (`KYC_REJECTED`), and prices `usdcOut = mulDivRoundDown(shares, nav, STROOPS_PER_UNIT)` (storing `nav_scaled` + remainder) before reserving `kind='redeem'` under the idempotency key. `redeem.saga.ts` runs `PENDING → BURNING` (issuer claws back USTBL, memo `${id}:burn`) `→ PAYING` (issuer pays USDC, memo `${id}:payout`) `→ SETTLED`. The ledger position check (`getPosition`, `INSUFFICIENT_FUNDS → FAILED`) runs before the clawback. Compensation: a failed payout returns USTBL (memo `${id}:return`) → `REFUNDED`; a failed return → `SUSPENSE` + `recon.break`. Resume uses `getTransactionStatus` via `recordedLeg` plus memo idempotency, and scans for an existing `:return` memo before retrying a leg (the same guard as 6A).
+- **Ledger.** `postRedeem` posts the reverse legs — Dr `issuer_clearing.USTBL` / Cr `investor_position.<id>.USTBL` (shares), Dr `issuer_clearing.USDC` / Cr `investor_cash.<id>.USDC` (usdcOut) — idempotent per order through the `postEntry` protocol. Investor accounts are now per investor (`investor_position.<investorId>.USTBL`, `investor_cash.<investorId>.USDC`) so `getPosition` can answer "does this investor hold enough shares". `postSubscribe` uses the same accounts, keeping a subscription and a redemption symmetric.
+- **6D — route.** `POST /v1/orders` accepts a discriminated union DTO: `kind=subscribe` with `usdcAmount`, or `kind=redeem` with `sharesAmount`. `GET /v1/orders/:id` is unchanged (response adds `burnTxHash` / `payoutTxHash`).
+- **Domain/FSM.** `ORDER_STATUSES` gains `BURNING` / `PAYING`; `order-state.ts` permits `PENDING → BURNING`, `BURNING → PAYING`, `BURNING → FAILED|REFUNDED|SUSPENSE`, `PAYING → SETTLED|REFUNDED|SUSPENSE`. `migrations/0005_redeem.sql` rebuilds `orders` to add the two statuses and `burn_tx_hash` / `payout_tx_hash`, preserving existing rows.
+- **Structure.** Shared saga event payloads and publishers moved to `application/order.events.ts` (re-exported from `subscribe.order.ts` for compatibility). Compensation helpers live in `subscribe.saga.compensation.ts` / `redeem.saga.compensation.ts` so every file stays under the 250-line cap.
+
+Verification:
+- `pnpm test`: 27 files / 125 tests pass.
+- `pnpm typecheck`: all 7 workspace packages pass; `noUncheckedIndexedAccess` + `strict` + `exactOptionalPropertyTypes` ON.
+- New tests prove each requirement:
+  - 6A: a landed `:refund` memo with a now-succeedable mint ends the order `REFUNDED` with `mintTxHash` null and no mint submitted;
+  - 6B: clawback is issuer-signed, reuses a same-memo transaction, and rejects bad signer/source/amount/asset;
+  - 6E: happy redeem settles with `burnTxHash`/`payoutTxHash` and balanced ledger legs (USDC and USTBL debits equal credits, position 100 → 60); idempotent replay returns byte-identical JSON with one clawback and one payout; payout failure returns USTBL and ends `REFUNDED` with `refundTxHash`; insufficient shares end `FAILED` with `INSUFFICIENT_FUNDS` and no clawback; a crash-before-hash clawback memo is reused (no second clawback); a pre-existing `:return` memo finalizes `REFUNDED` and blocks the payout (no double benefit);
+  - persistence: `postRedeem` is idempotent per order (one entry, four lines) and `getPosition` returns 0n for an unknown investor.
+- Money remains bigint-only; no floats in any money path; no secrets committed.
+
+Notes:
+- The clawback/return memo scan covers the last 50 issuer transactions (demo scope), consistent with `submitPayment`.
+- `getPosition` reads the per-investor accounts introduced by this task. An existing database created before `0005` keeps its old global-account subscribe postings, so a pre-existing position would read as 0 — the demo and tests start from a fresh database.
+- The redeem position check runs after the idempotency key is reserved (so an insufficient balance leaves a durable `FAILED` order, matching the task's expected outcome) rather than before it.

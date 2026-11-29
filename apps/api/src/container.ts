@@ -1,6 +1,7 @@
 import {
   AppError,
   OnboardInvestor,
+  RedeemOrder,
   SubscribeOrder,
   err,
   ok,
@@ -53,6 +54,7 @@ export interface ContainerOptions {
 export interface ApiContainer {
   readonly onboardInvestor: OnboardInvestor;
   readonly subscribeOrder: SubscribeOrder;
+  readonly redeemOrder: RedeemOrder;
   readonly investors: InvestorRepositoryPort;
   readonly orderRepository: OrderRepositoryPort;
   readonly eventBus: EventBusPort;
@@ -146,6 +148,8 @@ export function createContainer(
   const orders = options.orderRepository ?? new SqliteOrderRepository(db);
   const eventBus = options.eventBus ?? new InMemoryEventBus();
   const clock = options.clock ?? systemClock;
+  const nav = options.navPort ?? createMockNavAdapter();
+  const ledger = options.ledgerPort ?? new SqliteLedgerAdapter(db);
   const chain = new StellarChainAdapter({
     gateway: options.gateway ?? new HorizonServerGateway(client.value.server),
     networkPassphrase: client.value.networkPassphrase,
@@ -168,9 +172,20 @@ export function createContainer(
       orders,
       investors,
       investorLookup: investors,
-      nav: options.navPort ?? createMockNavAdapter(),
+      nav,
       chain,
-      ledger: options.ledgerPort ?? new SqliteLedgerAdapter(db),
+      ledger,
+      events: eventBus,
+      clock,
+      issuerAddress: issuer,
+    }),
+    redeemOrder: new RedeemOrder({
+      orders,
+      investors,
+      investorLookup: investors,
+      nav,
+      chain,
+      ledger,
       events: eventBus,
       clock,
       issuerAddress: issuer,

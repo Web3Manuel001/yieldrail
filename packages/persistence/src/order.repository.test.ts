@@ -153,6 +153,34 @@ describe('SqliteOrderRepository', () => {
     expect(refunded.value.refundTxHash).toBe('refund-hash');
   });
 
+  it('records burn and payout hashes through the redeem statuses', () => {
+    const { repo } = setup();
+
+    const reserved = repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
+    if (!reserved.ok) throw reserved.error;
+    const id = reserved.value.order.id;
+
+    const burning = repo.updateStatus(id, 'BURNING', {
+      burnTxHash: 'burn-hash',
+    });
+    if (!burning.ok) throw burning.error;
+    expect(burning.value.status).toBe('BURNING');
+    expect(burning.value.burnTxHash).toBe('burn-hash');
+
+    const paying = repo.updateStatus(id, 'PAYING', {
+      payoutTxHash: 'payout-hash',
+    });
+    if (!paying.ok) throw paying.error;
+    expect(paying.value.status).toBe('PAYING');
+    expect(paying.value.burnTxHash).toBe('burn-hash');
+    expect(paying.value.payoutTxHash).toBe('payout-hash');
+
+    const settled = repo.updateStatus(id, 'SETTLED');
+    if (!settled.ok) throw settled.error;
+    expect(settled.value.status).toBe('SETTLED');
+    expect(settled.value.payoutTxHash).toBe('payout-hash');
+  });
+
   it('rejects illegal transitions and unknown order ids', () => {
     const { repo } = setup();
 

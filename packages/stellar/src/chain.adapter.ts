@@ -12,6 +12,8 @@ import type { Keypair } from '@stellar/stellar-sdk';
 
 import type { HorizonGateway } from './gateway';
 import { authorizeTrustline } from './operations/authorize-trustline';
+import { clawback as clawbackOperation } from './operations/clawback';
+import { findSuccessfulPaymentByMemo } from './operations/find-memo-payment';
 import { getBalance as getBalanceOperation } from './operations/get-balance';
 import { getTransactionStatus as getTransactionStatusOperation } from './operations/get-transaction-status';
 import { submitPayment as submitPaymentOperation } from './operations/submit-payment';
@@ -28,8 +30,8 @@ export interface StellarChainAdapterConfig {
 }
 
 /**
- * ChainPort adapter. Trustline authorization, payments, and balances are
- * implemented; clawback and streaming land in later tasks.
+ * ChainPort adapter. Trustline authorization, payments, clawbacks, balances,
+ * transaction status, and memo lookups are implemented; streaming lands later.
  */
 export class StellarChainAdapter implements ChainPort {
   constructor(private readonly config: StellarChainAdapterConfig) {}
@@ -86,11 +88,33 @@ export class StellarChainAdapter implements ChainPort {
   }
 
   async clawback(
-    _from: string,
-    _asset: string,
-    _amount: Stroops,
+    from: string,
+    asset: string,
+    amount: Stroops,
+    memo?: string,
   ): Promise<Result<string, AppError>> {
-    return err(new AppError('INTERNAL', 'clawback is not implemented yet'));
+    const issuer = this.assetIssuer(asset);
+    if (this.config.signer.publicKey() !== issuer) {
+      return err(
+        new AppError('VALIDATION', `Issuer cannot claw back ${asset}`),
+      );
+    }
+
+    const result = await clawbackOperation(
+      this.config.gateway,
+      this.config.networkPassphrase,
+      {
+        issuer,
+        signer: this.config.signer,
+        from,
+        assetCode: asset,
+        amount,
+        ...(memo === undefined ? {} : { memo }),
+      },
+    );
+
+    if (!result.ok) return result;
+    return ok(result.value.hash);
   }
 
   async getBalance(
@@ -108,6 +132,13 @@ export class StellarChainAdapter implements ChainPort {
     txHash: string,
   ): Promise<Result<TxStatus, AppError>> {
     return getTransactionStatusOperation(this.config.gateway, txHash);
+  }
+
+  async findPaymentByMemo(
+    from: string,
+    memo: string,
+  ): Promise<Result<string | null, AppError>> {
+    return findSuccessfulPaymentByMemo(this.config.gateway, from, memo);
   }
 
   streamPayments(_handler: (payment: ChainPayment) => void): { stop(): void } {

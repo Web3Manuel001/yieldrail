@@ -89,4 +89,96 @@ describe('SqliteLedgerAdapter', () => {
     expect(entries.count).toBe(1n);
     expect(lines.count).toBe(4n);
   });
+
+  it('posts a balanced redemption and tracks the investor position', () => {
+    const { db, ledger } = setup();
+
+    const subscribed = ledger.postSubscribe({
+      orderId: 'ord-1',
+      investorId: 'inv-1',
+      productId: 'USTBL',
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      effectiveDate: '2026-11-23',
+    });
+    if (!subscribed.ok) throw subscribed.error;
+
+    const before = ledger.getPosition('inv-1', 'USTBL');
+    if (!before.ok) throw before.error;
+    expect(before.value).toBe(parseUnits('100'));
+
+    const redeemed = ledger.postRedeem({
+      orderId: 'ord-2',
+      investorId: 'inv-1',
+      productId: 'USTBL',
+      usdcAmountMinor: parseUnits('40'),
+      sharesMinor: parseUnits('40'),
+      effectiveDate: '2026-11-24',
+    });
+    if (!redeemed.ok) throw redeemed.error;
+
+    const after = ledger.getPosition('inv-1', 'USTBL');
+    if (!after.ok) throw after.error;
+    expect(after.value).toBe(parseUnits('60'));
+
+    const totals = db
+      .prepare(
+        `SELECT asset, direction, SUM(amount_minor) AS total
+           FROM journal_lines
+          WHERE entry_id = ?
+          GROUP BY asset, direction`,
+      )
+      .all('redeem:ord-2') as Array<{
+      asset: string;
+      direction: string;
+      total: bigint;
+    }>;
+
+    const byKey = new Map(
+      totals.map((row) => [`${row.asset}:${row.direction}`, row.total]),
+    );
+    expect(byKey.get('USDC:DEBIT')).toBe(parseUnits('40'));
+    expect(byKey.get('USDC:CREDIT')).toBe(parseUnits('40'));
+    expect(byKey.get('USTBL:DEBIT')).toBe(parseUnits('40'));
+    expect(byKey.get('USTBL:CREDIT')).toBe(parseUnits('40'));
+  });
+
+  it('is idempotent per redemption order', () => {
+    const { db, ledger } = setup();
+    const input = {
+      orderId: 'ord-2',
+      investorId: 'inv-1',
+      productId: 'USTBL',
+      usdcAmountMinor: parseUnits('40'),
+      sharesMinor: parseUnits('40'),
+      effectiveDate: '2026-11-24',
+    };
+
+    const first = ledger.postRedeem(input);
+    const second = ledger.postRedeem(input);
+    if (!first.ok) throw first.error;
+    if (!second.ok) throw second.error;
+
+    const entries = db
+      .prepare('SELECT COUNT(*) AS count FROM journal_entries')
+      .get() as { count: bigint };
+    const lines = db
+      .prepare('SELECT COUNT(*) AS count FROM journal_lines')
+      .get() as { count: bigint };
+
+    expect(entries.count).toBe(1n);
+    expect(lines.count).toBe(4n);
+  });
+
+  it('returns zero for an investor with no posted position', () => {
+    const { ledger } = setup();
+
+    const position = ledger.getPosition('inv-unknown', 'USTBL');
+    if (!position.ok) throw position.error;
+    expect(position.value).toBe(0n);
+
+    const blank = ledger.getPosition(' ', 'USTBL');
+    if (blank.ok) throw new Error('expected a blank investor id to fail');
+    expect(blank.error.code).toBe('VALIDATION');
+  });
 });
