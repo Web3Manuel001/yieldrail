@@ -37,6 +37,8 @@ export interface SeedTransactionInput {
 export interface HarnessOptions extends Partial<ContainerOptions> {
   /** Fail a submitted transaction at this 1-based index (Horizon rejection). */
   readonly failSubmit?: (transaction: SubmittedTx, index: number) => boolean;
+  /** Make a balance read throw for this account (chain outage simulation). */
+  readonly failLoadAccount?: (publicKey: string) => boolean;
 }
 
 export interface Harness {
@@ -96,7 +98,7 @@ function notFound(hash: string): Error {
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
-  const { failSubmit, ...containerOptions } = options;
+  const { failSubmit, failLoadAccount, ...containerOptions } = options;
   const issuer = keypair();
   const investor = keypair();
   const eventBus = new InMemoryEventBus();
@@ -106,6 +108,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
 
   const gateway: HorizonGateway = {
     loadAccount: async (publicKey) => {
+      if (failLoadAccount?.(publicKey) === true) {
+        throw new Error(`horizon account unavailable: ${publicKey}`);
+      }
+
       const held = balances.get(publicKey);
       const lines: AccountBalance[] =
         held === undefined

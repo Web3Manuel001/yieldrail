@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { ApiContainer } from './container';
 import { registerInvestorRoutes } from './routes/investors';
 import { registerOrderRoutes } from './routes/orders';
+import { registerSweepRoutes } from './routes/sweeps';
 
 export interface BuildAppOptions {
   logger?: boolean;
@@ -17,6 +18,7 @@ export function buildApp(
   app.get('/health', async () => ({ ok: true }));
   registerInvestorRoutes(app, container);
   registerOrderRoutes(app, container);
+  registerSweepRoutes(app, container);
 
   return app;
 }

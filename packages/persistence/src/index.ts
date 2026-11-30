@@ -22,3 +22,7 @@ export {
   type SqliteOrderRepositoryOptions,
 } from './order.repository';
 export { SqliteLedgerAdapter } from './ledger.adapter';
+export {
+  SqliteSweepRuleRepository,
+  type SqliteSweepRuleRepositoryOptions,
+} from './sweep-rule.repository';

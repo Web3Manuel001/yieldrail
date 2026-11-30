@@ -266,3 +266,40 @@ Verification:
 
 Notes:
 - The ledger posts only at settlement, so for a single redemption the position is still exactly the pre-redeem value when the request resumes; the new test would pass with the check in place as well. The flag is the 5c-style guarantee that a stale ledger can never block a resume whose chain memo already exists — the position check now applies only to fresh orders.
+
+## Task 8 — Sweep engine (idle-balance auto-subscribe)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/08-sweep-engine` cut from `main` @ `6d57967`.
+
+Scope:
+- **Domain (`packages/core/src/sweeps/sweep-rule.ts`).** `SweepRule { id, investorId, productId, keepIdleMinor, minSweepMinor, enabled }`. The field is named for what it means — **`keepIdleMinor` is the amount to KEEP liquid; any balance above it is swept** (the old `thresholdMinor` name is gone). `minSweepMinor` is an optional per-rule dust floor defaulting to `DEFAULT_MIN_SWEEP_MINOR = 10_000_000n` (1 USDC), so a sub-share excess never creates a `FAILED` order every tick. `sweepThresholds()` validates (`keepIdleMinor >= 0`, `minSweepMinor > 0`); `decideSweep(rule, balance)` is pure: `excess = balance - keepIdleMinor` by exact bigint subtraction (never more than the observed balance), `<= 0` → `below-threshold`, `< minSweepMinor` → `dust`, otherwise `sweep` with `amount = excess`.
+- **Port (new file, additive).** `packages/core/src/ports/sweep-rule.repository.port.ts` adds `SweepRuleRepositoryPort` with `save` (upsert per investor+product, stable id), `listByInvestor`, `list`. **No existing port file was modified**; `money.ts`, `result.ts`, `errors.ts`, `0001_ledger.sql` are untouched.
+- **Migration `migrations/0006_sweeps.sql`.** `sweep_rules(id, investor_id → investors, product_id, keep_idle_minor >= 0, min_sweep_minor > 0 default 10000000, enabled 0/1, timestamps)` with `UNIQUE (investor_id, product_id)` and an index on `investor_id`.
+- **Persistence.** `SqliteSweepRuleRepository` builds entities through the domain factory (`createSweepRule`) and returns `Result` (FK violations map to `VALIDATION`, never throws). Re-posting the same investor+product updates the row in place and keeps the stored id.
+- **Use-case `create-sweep-rule.ts`.** Validates the investor exists (`NOT_FOUND`), the product has a policy (`NOT_FOUND` — the policy registry is the only product catalogue), and the amounts; then saves. Pairing eligibility is deliberately *not* required here — it is re-checked by `SubscribeOrder` when a sweep actually subscribes.
+- **Use-case `run-sweep.ts` (`RunSweep`).** For each rule from `list()`: `disabled` → skip; resolve the investor's wallet (`NOT_FOUND` on a missing investor); `chain.getBalance(wallet, 'USDC')`; `decideSweep`; then subscribe the excess through the **existing `SubscribeOrder` use-case** with the deterministic key **`sweep:<ruleId>:<runId>`**, where `runId` is the cron tick's ISO timestamp. A retried tick produces the identical key, so `reserve` replays the existing order — no second subscribe. A new tick is a new key: the balance fixed point (not the key) is what stops redundant sweeps, so a fresh mid-day deposit still sweeps. Before subscribing, the use-case looks the key up (`findByIdempotencyKey`) to set `replayed`, so `sweep.executed` is published once per new order and never on a replay. **Per-rule isolation:** a `getBalance` or subscribe failure is recorded as a `failed` outcome and the loop continues to the next rule. The overall tick only fails if the rules table itself cannot be read.
+- **Event.** `sweep.events.ts` publishes `sweep.executed` (`ruleId, investorId, productId, orderId, runId, balanceMinor, keepIdleMinor, usdcAmountMinor` — all money as integer-minor strings). Publish failures are swallowed; the order row is the durable record.
+- **Routes `apps/api/src/routes/sweeps.ts`.** `POST /v1/sweeps` — strict zod DTO `{ investorId, productId, keepIdleMinor, minSweepMinor?, enabled }`, amounts as **integer-minor strings** (`/^\d+$/` → `BigInt`, `keepIdleMinor >= 0`, `minSweepMinor > 0`), unknown fields rejected; investor/product validated with the existing error mapping (`NOT_FOUND` → 404). `GET /v1/sweeps?investorId=…` lists that investor's rules (`400` without the query, `404` for an unknown investor).
+- **Job `apps/api/src/jobs/sweep.job.ts`.** `startSweepJob(container, { expression, logger })` validates the expression *before* scheduling (bad config fails at boot with `VALIDATION`), schedules with `noOverlap: true`, and defaults to `DEFAULT_SWEEP_CRON = '*/15 * * * *'` (override with `SWEEP_CRON`, documented in `.env.example`). `runSweepTick` logs one structured record per rule (`sweep.outcome`, `warn` for failures) and converts every bigint to an integer-minor string — no bigint reaches pino. `apps/api/src/index.ts` starts the job after a successful boot and stops it on app close.
+- **Composition.** Only `apps/api/src/container.ts` wires `SqliteSweepRuleRepository`, `CreateSweepRule`, and `RunSweep` (reusing the already-built `SubscribeOrder` instance); `ApiContainer` now also exposes `sweepRules`, `ledger`, and `clock`. `apps/api/src/app.ts` registers the routes.
+
+New dependency: **`node-cron@4.6.0` (pinned exactly)** in `@yieldrail/api`, as specified by the task.
+
+Verification:
+- `pnpm typecheck`: all 7 workspace packages pass; `noUncheckedIndexedAccess` + `strict` + `exactOptionalPropertyTypes` ON.
+- `pnpm test`: **32 files / 151 tests pass** (baseline on `main` was 27 files / 126 tests).
+- New tests:  - domain: default dust floor, negative/zero amount rejection, blank ids, excess computed exactly (`150 - 100 -> 50`), `balance == keepIdle` → `below-threshold`, sub-floor excess → `dust`, excess exactly at the floor → swept;
+  - persistence: create/read, in-place update with a stable id, per-investor isolation, FK rejection;
+  - use-case: above threshold sweeps once (settled order for `sweep:<ruleId>:<runId>`, ledger position `0 -> 500000000` USTBL, `sweep.executed` published with the right amounts), balance at the idle floor does nothing, dust creates no order, disabled rule skipped, one rule's `CHAIN` failure does not stop the other rule, same tick replays (`replayed: true`, no second subscribe, one `sweep.executed`) while a new tick sweeps again;
+  - API: create + default floor + list, in-place update, unknown investor/product → 404, decimal/negative/zero-dust/unknown-field → 400, missing query → 400;
+  - job: invalid cron expression refused, `runOnce` runs a tick and logs money as strings (asserted no `bigint` in any log value).
+- Mutation check: removing the dust floor from `decideSweep` fails 2 tests, so the guard is genuinely covered.
+- Money stays bigint-only; no floats; no secrets committed; no NUL-byte corruption; every file under the 250-line cap (largest new file: `container.ts` at 230).
+
+Notes / decisions worth a look:
+- **No "run now" endpoint.** Per the answered question, `POST /v1/sweeps` creates/updates a rule; ticks come from the cron job (`SWEEP_CRON=* * * * *` for a per-minute demo). The job's `runOnce(runId)` is available in-process.
+- **Sweep amount = `balance - keepIdleMinor`**, so the wallet is left exactly at the idle floor and the next tick sees `balance == keepIdle` and does nothing.
+- **The sweep inherits all subscribe guarantees** (eligibility check, ledger posting, memo/idempotent chain legs, refund-on-resume) because it calls `SubscribeOrder` rather than duplicating any of it; the ledger and chain adapters are unchanged.
+- The test harness gained one test-only hook, `failLoadAccount`, to simulate a Horizon balance-read outage for one account.

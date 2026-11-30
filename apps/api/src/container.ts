@@ -1,7 +1,9 @@
 import {
   AppError,
+  CreateSweepRule,
   OnboardInvestor,
   RedeemOrder,
+  RunSweep,
   SubscribeOrder,
   err,
   ok,
@@ -15,6 +17,7 @@ import {
   type OrderRepositoryPort,
   type PolicyPort,
   type Result,
+  type SweepRuleRepositoryPort,
 } from '@yieldrail/core';
 import { createMockKycAdapter } from '@yieldrail/kyc-mock';
 import { createMockNavAdapter } from '@yieldrail/nav-mock';
@@ -22,6 +25,7 @@ import {
   SqliteInvestorRepository,
   SqliteLedgerAdapter,
   SqliteOrderRepository,
+  SqliteSweepRuleRepository,
   openMigratedDatabase,
 } from '@yieldrail/persistence';
 import {
@@ -47,6 +51,7 @@ export interface ContainerOptions {
   readonly eventBus?: EventBusPort;
   readonly investorRepository?: InvestorRepositoryPort & InvestorLookupPort;
   readonly orderRepository?: OrderRepositoryPort;
+  readonly sweepRuleRepository?: SweepRuleRepositoryPort;
   readonly navPort?: NavPort;
   readonly ledgerPort?: LedgerPort;
 }
@@ -55,9 +60,14 @@ export interface ApiContainer {
   readonly onboardInvestor: OnboardInvestor;
   readonly subscribeOrder: SubscribeOrder;
   readonly redeemOrder: RedeemOrder;
-  readonly investors: InvestorRepositoryPort;
+  readonly createSweepRule: CreateSweepRule;
+  readonly runSweep: RunSweep;
+  readonly investors: InvestorRepositoryPort & InvestorLookupPort;
   readonly orderRepository: OrderRepositoryPort;
+  readonly sweepRules: SweepRuleRepositoryPort;
+  readonly ledger: LedgerPort;
   readonly eventBus: EventBusPort;
+  readonly clock: ClockPort;
   close(): void;
 }
 
@@ -146,8 +156,11 @@ export function createContainer(
   const investors =
     options.investorRepository ?? new SqliteInvestorRepository(db);
   const orders = options.orderRepository ?? new SqliteOrderRepository(db);
+  const sweepRules =
+    options.sweepRuleRepository ?? new SqliteSweepRuleRepository(db);
   const eventBus = options.eventBus ?? new InMemoryEventBus();
   const clock = options.clock ?? systemClock;
+  const policy = options.policyPort ?? createFixturePolicyPort();
   const nav = options.navPort ?? createMockNavAdapter();
   const ledger = options.ledgerPort ?? new SqliteLedgerAdapter(db);
   const chain = new StellarChainAdapter({
@@ -159,26 +172,28 @@ export function createContainer(
     ...(signers === undefined ? {} : { signers }),
   });
 
+  const subscribeOrder = new SubscribeOrder({
+    orders,
+    investors,
+    investorLookup: investors,
+    nav,
+    chain,
+    ledger,
+    events: eventBus,
+    clock,
+    issuerAddress: issuer,
+  });
+
   return ok({
     onboardInvestor: new OnboardInvestor({
-      policy: options.policyPort ?? createFixturePolicyPort(),
+      policy,
       kyc: options.kycPort ?? createMockKycAdapter(),
       chain,
       investors,
       events: eventBus,
       clock,
     }),
-    subscribeOrder: new SubscribeOrder({
-      orders,
-      investors,
-      investorLookup: investors,
-      nav,
-      chain,
-      ledger,
-      events: eventBus,
-      clock,
-      issuerAddress: issuer,
-    }),
+    subscribeOrder,
     redeemOrder: new RedeemOrder({
       orders,
       investors,
@@ -190,9 +205,26 @@ export function createContainer(
       clock,
       issuerAddress: issuer,
     }),
+    createSweepRule: new CreateSweepRule({
+      rules: sweepRules,
+      investorLookup: investors,
+      policy,
+    }),
+    runSweep: new RunSweep({
+      rules: sweepRules,
+      investorLookup: investors,
+      orders,
+      subscribe: subscribeOrder,
+      chain,
+      events: eventBus,
+      clock,
+    }),
     investors,
     orderRepository: orders,
+    sweepRules,
+    ledger,
     eventBus,
+    clock,
     close: () => db.close(),
   });
 }
