@@ -14,6 +14,11 @@ export const DEMO_USTBL_POLICY: EligibilityPolicy = Object.freeze({
   minTier: 'retail',
 });
 
+/** Product ids the demo catalog offers; `GET /v1/positions` iterates this list. */
+export const DEMO_PRODUCT_IDS: readonly string[] = Object.freeze([
+  DEMO_USTBL_POLICY.productId,
+]);
+
 export function createFixturePolicyPort(
   policies: readonly EligibilityPolicy[] = [DEMO_USTBL_POLICY],
 ): PolicyPort {

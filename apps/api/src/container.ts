@@ -20,7 +20,6 @@ import {
   type SweepRuleRepositoryPort,
 } from '@yieldrail/core';
 import { createMockKycAdapter } from '@yieldrail/kyc-mock';
-import { createMockNavAdapter } from '@yieldrail/nav-mock';
 import {
   SqliteInvestorRepository,
   SqliteLedgerAdapter,
@@ -37,8 +36,12 @@ import {
   type HorizonGateway,
 } from '@yieldrail/stellar';
 
-import { createFixturePolicyPort } from './fixture-policy.adapter';
+import {
+  createFixturePolicyPort,
+  DEMO_PRODUCT_IDS,
+} from './fixture-policy.adapter';
 import { InMemoryEventBus } from './in-memory-event-bus';
+import { resolveNavPort } from './nav-config';
 import { systemClock } from './system-clock';
 
 export interface ContainerOptions {
@@ -53,6 +56,7 @@ export interface ContainerOptions {
   readonly orderRepository?: OrderRepositoryPort;
   readonly sweepRuleRepository?: SweepRuleRepositoryPort;
   readonly navPort?: NavPort;
+  readonly products?: readonly string[];
   readonly ledgerPort?: LedgerPort;
 }
 
@@ -66,6 +70,8 @@ export interface ApiContainer {
   readonly orderRepository: OrderRepositoryPort;
   readonly sweepRules: SweepRuleRepositoryPort;
   readonly ledger: LedgerPort;
+  readonly nav: NavPort;
+  readonly products: readonly string[];
   readonly eventBus: EventBusPort;
   readonly clock: ClockPort;
   close(): void;
@@ -161,7 +167,12 @@ export function createContainer(
   const eventBus = options.eventBus ?? new InMemoryEventBus();
   const clock = options.clock ?? systemClock;
   const policy = options.policyPort ?? createFixturePolicyPort();
-  const nav = options.navPort ?? createMockNavAdapter();
+  let nav: NavPort | undefined = options.navPort;
+  if (nav === undefined) {
+    const resolved = resolveNavPort(env, clock);
+    if (!resolved.ok) return fail(resolved.error);
+    nav = resolved.value;
+  }
   const ledger = options.ledgerPort ?? new SqliteLedgerAdapter(db);
   const chain = new StellarChainAdapter({
     gateway: options.gateway ?? new HorizonServerGateway(client.value.server),
@@ -223,6 +234,8 @@ export function createContainer(
     orderRepository: orders,
     sweepRules,
     ledger,
+    nav,
+    products: options.products ?? DEMO_PRODUCT_IDS,
     eventBus,
     clock,
     close: () => db.close(),

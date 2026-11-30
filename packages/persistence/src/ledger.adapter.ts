@@ -36,8 +36,14 @@ const ISSUER_ACCOUNTS: readonly AccountSeed[] = [
   },
 ];
 
-function cashAccount(investorId: string): string {
-  return `investor_cash.${investorId}.${USDC}`;
+/**
+ * Net contributions into the fund: DEBITed on subscribe, CREDITed on
+ * redeem, so the balance is what the investor put in — a memo, NOT
+ * spendable wallet cash (wallet balances live on chain). The account is
+ * named for what it tracks so nothing can mistake it for cash.
+ */
+function contributionsAccount(investorId: string): string {
+  return `investor_contributions.${investorId}.${USDC}`;
 }
 
 function positionAccount(investorId: string, asset: string): string {
@@ -47,7 +53,7 @@ function positionAccount(investorId: string, asset: string): string {
 function investorAccounts(investorId: string): readonly AccountSeed[] {
   return [
     {
-      id: cashAccount(investorId),
+      id: contributionsAccount(investorId),
       type: 'ASSET',
       owner: 'investor',
       asset: USDC,
@@ -69,7 +75,7 @@ function subscribeLines(
 ): readonly JournalLineInput[] {
   return [
     {
-      accountId: cashAccount(investorId),
+      accountId: contributionsAccount(investorId),
       asset: USDC,
       direction: 'DEBIT',
       amountMinor: usdcAmountMinor,
@@ -120,7 +126,7 @@ function redeemLines(
       amountMinor: usdcAmountMinor,
     },
     {
-      accountId: cashAccount(investorId),
+      accountId: contributionsAccount(investorId),
       asset: USDC,
       direction: 'CREDIT',
       amountMinor: usdcAmountMinor,

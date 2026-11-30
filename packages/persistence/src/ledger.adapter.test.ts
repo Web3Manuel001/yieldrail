@@ -181,4 +181,24 @@ describe('SqliteLedgerAdapter', () => {
     if (blank.ok) throw new Error('expected a blank investor id to fail');
     expect(blank.error.code).toBe('VALIDATION');
   });
+
+  it('posts contributions to investor_contributions, never investor_cash', () => {
+    const { db, ledger } = setup();
+
+    const result = ledger.postSubscribe({
+      orderId: 'ord-9',
+      investorId: 'inv-1',
+      productId: 'USTBL',
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      effectiveDate: '2026-11-23',
+    });
+    if (!result.ok) throw result.error;
+
+    const ids = (
+      db.prepare('SELECT id FROM accounts').all() as Array<{ id: string }>
+    ).map((row) => row.id);
+    expect(ids).toContain('investor_contributions.inv-1.USDC');
+    expect(ids).not.toContain('investor_cash.inv-1.USDC');
+  });
 });
