@@ -9,8 +9,7 @@ import {
   type Result,
 } from '@yieldrail/core';
 
-const MS_PER_DAY = 86_400_000n;
-const DAYS_PER_YEAR = 365n;
+const MS_PER_YEAR = 365n * 86_400_000n;
 const BPS_PER_UNIT = 10_000n;
 const DEFAULT_ANNUAL_RATE_BPS = 500n;
 
@@ -19,6 +18,11 @@ export interface AccrualNavOptions {
   readonly baseNavScaled?: bigint;
   /** Annual accrual in basis points (500 = 5.00%). Defaults to 500. */
   readonly annualRateBps?: bigint;
+  /**
+   * Simulated-time multiplier applied to elapsed ms (86400 = one real
+   * second per simulated day). Must be >= 1; defaults to 1 (real time).
+   */
+  readonly timeScale?: bigint;
   /** Instant accrual begins; elapsed time is measured from here. */
   readonly startedAt: Date;
   /** Injected time source — this adapter never reads the wall clock. */
@@ -27,24 +31,32 @@ export interface AccrualNavOptions {
 
 /**
  * Deterministic accrual NAV: the price grows from a base at a fixed annual
- * rate, accrued over whole elapsed days. Integer math only, with a single
- * rounding step via `mulDivRoundDown` (round DOWN, so the fund never
+ * rate continuously over elapsed time (sub-day precision, so a live demo
+ * can watch the value tick up between polls). Integer math only, with a
+ * single rounding step via `mulDivRoundDown` (round DOWN, so the fund never
  * overstates its NAV), and the result is a pure function of
- * (base, rate, elapsed days) — the same inputs always produce the same NAV:
+ * (base, rate, elapsed, scale) — the same inputs always produce the same NAV:
  *
- *   nav = base * (1 + annualRateBps * elapsedDays / (365 * 10000))
- *       = base + floor(base * annualRateBps * elapsedDays / (365 * 10000))
+ *   nav = base * (1 + annualRateBps * elapsedMs * timeScale / (365 * 10000 * 86_400_000))
+ *       = base + floor(base * annualRateBps * elapsedMs * timeScale / (365 * 10000 * 86_400_000))
  *
  * This is the scaled form `base * (1e7 + growthScaled) / 1e7` with the 1e7
  * cancelling exactly; computing `base + growth` keeps each division integer
  * and exact per stroop of principal. Because floor() is non-decreasing,
- * more elapsed days can never lower the NAV.
+ * more elapsed time can never lower the NAV.
+ *
+ * `timeScale` (default 1) multiplies the elapsed milliseconds before the
+ * single rounding step: a demo can set 86400 so one real second counts as
+ * one simulated day. It is a pure input like the others — no wall clock,
+ * same determinism — and production keeps the default of 1.
  */
 export function createAccrualNavAdapter(options: AccrualNavOptions): NavPort {
   const base = options.baseNavScaled ?? STROOPS_PER_UNIT;
   const annualRateBps = options.annualRateBps ?? DEFAULT_ANNUAL_RATE_BPS;
+  const timeScale = options.timeScale ?? 1n;
   if (base <= 0n) throw new RangeError('baseNavScaled must be positive');
   if (annualRateBps < 0n) throw new RangeError('annualRateBps must be >= 0');
+  if (timeScale < 1n) throw new RangeError('timeScale must be >= 1');
 
   const startedAtMs = options.startedAt.getTime();
   if (!Number.isFinite(startedAtMs)) {
@@ -65,15 +77,14 @@ export function createAccrualNavAdapter(options: AccrualNavOptions): NavPort {
         return err(new AppError('INTERNAL', 'Clock returned an invalid time'));
       }
 
-      // A clock before startedAt accrues nothing; days are whole (floored).
+      // A clock before startedAt accrues nothing.
       const now = BigInt(nowMs);
-      const elapsed = now > startedAt ? now - startedAt : 0n;
-      const elapsedDays = elapsed / MS_PER_DAY;
+      const elapsedMs = now > startedAt ? now - startedAt : 0n;
 
       const growth = mulDivRoundDown(
         base,
-        annualRateBps * elapsedDays,
-        DAYS_PER_YEAR * BPS_PER_UNIT,
+        annualRateBps * elapsedMs * timeScale,
+        BPS_PER_UNIT * MS_PER_YEAR,
       ).result;
       return ok(base + growth);
     },

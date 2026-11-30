@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "typecheck": "pnpm -r --if-present run typecheck",
     "dev:api": "pnpm --filter @yieldrail/api dev",
+    "dev:web": "pnpm --filter @yieldrail/web dev",
     "start:api": "pnpm --filter @yieldrail/api start",
     "fund:accounts": "pnpm --filter @yieldrail/scripts fund-accounts"
   },

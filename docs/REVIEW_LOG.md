@@ -334,3 +334,50 @@ Notes / decisions worth a look:
 - **`GET /v1/nav/:productId` serves any non-blank id**: the NAV adapters have no product registry; product validation happens at order time through the policy port. Positions iterates the demo catalog (`DEMO_PRODUCT_IDS`, one product today).
 - **`effectiveAt` is the evaluation instant** (`clock.now()`), not the accrual cut-off — the NAV returned is correct as of that instant.
 - **Existing databases**: see the rename note above — deliberately no `0007` migration; a fresh database (tests, demo, testnet reset) is fully consistent.
+
+## Task 11 — React dashboard (`apps/web`) + sub-day accrual + sweep last-tick
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/11-dashboard` cut from `main` @ `b7050e9`.
+
+Scope (dashboard, plus the two reviewer-approved API-side changes):
+
+**1. `apps/web` — Vite + React + Tailwind, talks to the API only via fetch.**
+- Scaffold: `@yieldrail/web` with Vite `8.4.0`, React `19.3.1`, Tailwind v4 via `@tailwindcss/vite` (all pinned exact; nothing else). `tsconfig.json` extends the base and adds `lib: [ES2022, DOM, DOM.Iterable]`, `types: []`, `jsx: react-jsx`; `strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` stay ON. Tailwind v4 is zero-config: `src/index.css` is just `@import "tailwindcss"`.
+- Dev proxy instead of CORS: `vite.config.ts` proxies `/v1` and `/health` to `http://localhost:3000` — the API sends no CORS headers, so **no `@fastify/cors` was added**.
+- Typed client (`src/api/client.ts` + `src/api/dto.ts`): hand-mirrored wire DTOs, a `request()` wrapper, and `ApiError { code, status }` that surfaces the server's `{ error, message }` code verbatim (`VALIDATION`, `NOT_FOUND`, `KYC_REJECTED`, `INSUFFICIENT_FUNDS`, …), plus `NETWORK` for fetch failures and `HTTP_<status>` fallbacks. **No `@yieldrail/core` import anywhere in `apps/web`** (grep-verified; the only mention is a doc comment).
+- Money at the edge (`src/lib/amount.ts`): `parseMinor` / `formatMinor` / `isDecimalAmount` convert decimal strings ↔ integer-minor using string ops + `BigInt` only. No `Number`/`parseFloat`/`parseInt`/`toFixed` anywhere in the app (grep-verified). Orders send the validated decimal string as-is (the server parses with zod `parseUnits`); the sweep form converts its decimal idle floor to an integer-minor string client-side.
+- Screens (state-driven tabs, no router dep; shared `investorId` lives in the header):
+  - **Onboard** — POST `/v1/investors` (mock KYC + trustline), then shows the eligibility passport (tier, jurisdiction, wallet) and the authorization tx hash; "Re-check status" uses the replay-safe GET eligibility lookup.
+  - **Positions** — polls `GET /v1/positions` every 2s; renders shares/NAV/value per product; the portfolio total folds each poll through the pure `applyPollResult` (bigint) and shows a green `▲` badge only when the total increased — the live "value ticks up" proof.
+  - **Sweep** — create/upsert a rule (decimal `keepIdle` → integer-minor), a per-rule enable/disable toggle (re-POSTs the rule's own stored values), and the last-tick panel (run id, instant, outcome chips).
+  - **Orders** — subscribe/redeem forms with an `Idempotency-Key` that rotates when an amount changes but is stable across double-clicks; the result card shows the status chip, amounts, every non-null tx hash, the key, and Refresh (`GET /v1/orders/:id`).
+  - **Reconciliation** — placeholder panel already wired to `fetchReconciliation`, a stub returning `{ available: false, note }` until Task 7 swaps in the real endpoint.
+- Tests, **no new test deps**: `react-dom/server` `renderToString` for the positions panel plus pure-function tests (amount conversion, `applyPollResult`). Root `vitest.config.ts` only gains `apps/**/src/**/*.test.tsx` in `include` — Vitest 4's oxc transform compiles the automatic JSX runtime by default, so no transform option was needed.
+
+**2. Reviewer-approved API change A — sub-day accrual (`packages/nav-mock`).**
+- Growth now scales with elapsed **milliseconds** instead of floored days: `growth = mulDivRoundDown(base, annualRateBps * elapsedMs, 10_000 * 365 * 86_400_000)` — the same single round-down step through the crown-jewel helper, still pure/deterministic/monotonic, still reading only the injected clock. A live demo can now watch the value tick up between polls (1 stroop ≈ every 63s at 5% on 1.0000000).
+- **Exact-day results are unchanged** (365d @500bps → 10_500_000; 1 bp × 1 day → 10_000_002), so every pre-existing integration/nav-config test stayed green untouched. The "no accrual until a full day" test was replaced with sub-day assertions (1 min → +0, 2 min → +1, 1 h → +57, 12 h → +684 at 5%).
+
+**3. Reviewer-approved API change B — sweep last-tick (`apps/api`).**
+- New `apps/api/src/sweep-tick-store.ts`: an in-memory `{ runId, at, outcomes[] }` snapshot plus `createSweepTickStore()`. The sweep job's log-record conversion moved here as `toTickOutcomeDto`, so logging and the API share one bigint→string mapping — the log output shape is unchanged (the existing job test still asserts it).
+- `runSweepTick` records the snapshot after a successful tick (a failed tick is logged and leaves the previous snapshot); `ApiContainer` exposes `sweepTicks`, constructed only in the composition root.
+- `GET /v1/sweeps?investorId=…` now returns `{ rules, lastTick }`: the latest tick **filtered to that investor's rule ids** (`null` until the first tick; a tick without the investor's rules keeps an empty outcome list). **Non-durable by design** — it resets on restart and is never an accounting record (the ledger and order rows are).
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects pass; safety flags ON.
+- `pnpm test`: **38 files / 191 tests pass** (baseline on `main`: 35 files / 173 tests; +3 files, +18 tests).
+- `pnpm --filter @yieldrail/web build`: `tsc` + Vite production build green (241 kB js / 14.7 kB css).
+- New tests: amount conversion (parse/format/round-trip plus rejections incl. 8 fractional digits and negatives), `applyPollResult` (sum across products, positive tick, no-change, decrease, empty), `PositionsPanel` render (formatted cells, `▲` badge present/absent, empty state), and an API integration test for `lastTick` (`null` before a tick → run id/instant/outcomes after → only the latest tick survives).
+- Live smoke: API + `pnpm dev:web` — `/health` and `/v1/*` proxy correctly including JSON error bodies (`400 VALIDATION`, `404 NOT_FOUND`) and a POST body round-trip; both servers stopped afterwards; smoke-test DB artifacts not committed.
+- Money stays bigint-only on both sides of the wire; no floats in money paths; no secrets committed; crown jewels (`money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `ports/*`) untouched; every new file under the 250-line cap (largest new: `OnboardScreen.tsx` at 226).
+
+Notes / decisions worth a look:
+- New deps (all pinned exact, app-level only): `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `@types/react`, `@types/react-dom`, `tailwindcss`, `@tailwindcss/vite`. **No new test deps** — component tests use `react-dom/server`.
+- Poll cadence: Positions 2s (live tick), Sweep 5s (last-tick freshness), Orders/Reconciliation on demand.
+- The demo product list (`USTBL`) and jurisdictions (`NG`/`GH`) are mirrored in `src/lib/products.ts` because the API exposes no catalog endpoint; the server still validates every `productId` it receives.
+- `SweepOutcome` carries only `ruleId`, so the last-tick filter is by the investor's current rule ids — cross-investor outcomes can never leak into the response.
+- Root `dev:web` script added (`pnpm dev:web`); the API's existing `dev:api` is unchanged.
+
+**Addendum — `NAV_TIME_SCALE` (follow-up on this branch):** a new env var — a bigint multiplier on elapsed ms applied before the single rounding step: `growth = mulDivRoundDown(base, annualRateBps * elapsedMs * timeScale, 10_000 * 365 * 86_400_000)`. Default `1` = real time; the demo sets **86400** (1 real second ≈ 1 simulated day), so 10 s ≈ 10 days → NAV ≈ 1.00137 (100 USDC → 100.137), visibly climbing on the Positions poll. `resolveNavPort` parses `NAV_TIME_SCALE` (blank → default; non-integer or `< 1` → boot fails `VALIDATION`); the adapter rejects `timeScale < 1` with `RangeError` at construction, and it is a pure input like the rest — still no wall clock, still deterministic. Documented in `.env.example` ("accelerates simulated time for demonstration; production uses 1"), which now carries the demo value `NAV_TIME_SCALE=86400`. Tests at both levels: scale 86400 + 10 s → NAV strictly increases (exactly 10_013_698, +13_698 stroops) while scale 1 + 10 s → unchanged (10_000_000); malformed scales (`0`, `-1`, `daily`) → VALIDATION. Live smoke with the demo env: `GET /v1/nav/USTBL` reached `navScaled 10_011_386` after ~8.3 s of accrual — exactly `floor(8.311 d × 1369.86 stroops/day)`. Suite now **38 files / 194 tests** (+3), typecheck 8/8.

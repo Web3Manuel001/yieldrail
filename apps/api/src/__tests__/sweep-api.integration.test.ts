@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createHarness, type Harness } from './harness';
+import { runSweepTick } from '../jobs/sweep.job';
+import { createHarness, NOW, type Harness } from './harness';
 import { INVESTOR_ID, PRODUCT_ID, closeHarness, onboard } from './order.helpers';
 
 const KEEP_IDLE_100 = '1000000000';
@@ -159,5 +160,54 @@ describe('sweep rule routes', () => {
 
     const missingQuery = await h.app.inject({ method: 'GET', url: '/v1/sweeps' });
     expect(missingQuery.statusCode).toBe(400);
+  });
+
+  it('reports the last tick, filtered to the investor', async () => {
+    harness = createHarness();
+    const h = harness;
+    await onboard(h);
+
+    // No tick has run yet.
+    const before = await listRules(h, INVESTOR_ID);
+    expect(before.statusCode).toBe(200);
+    expect(before.json()).toMatchObject({ lastTick: null });
+
+    // A disabled rule is a deterministic outcome with no chain calls.
+    const created = await postRule(h, {
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      keepIdleMinor: KEEP_IDLE_100,
+      enabled: false,
+    });
+    expect(created.statusCode).toBe(200);
+    const ruleId = (created.json() as { rule: { id: string } }).rule.id;
+
+    const ran = await runSweepTick(h.container, 'run-1');
+    if (!ran.ok) throw ran.error;
+    expect(ran.value).toBe(1);
+
+    const after = await listRules(h, INVESTOR_ID);
+    expect(after.statusCode).toBe(200);
+    const body = after.json() as {
+      lastTick: {
+        runId: string;
+        at: string;
+        outcomes: Array<Record<string, unknown>>;
+      } | null;
+    };
+    expect(body.lastTick).not.toBeNull();
+    expect(body.lastTick?.runId).toBe('run-1');
+    expect(body.lastTick?.at).toBe(NOW.toISOString());
+    expect(body.lastTick?.outcomes).toEqual([
+      { ruleId, status: 'skipped', reason: 'disabled' },
+    ]);
+
+    // Only the most recent tick survives.
+    const second = await runSweepTick(h.container, 'run-2');
+    if (!second.ok) throw second.error;
+    const listed = await listRules(h, INVESTOR_ID);
+    expect(
+      (listed.json() as { lastTick: { runId: string } | null }).lastTick?.runId,
+    ).toBe('run-2');
   });
 });
