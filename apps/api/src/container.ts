@@ -26,6 +26,7 @@ import {
   SqliteOrderRepository,
   SqliteSweepRuleRepository,
   openMigratedDatabase,
+  resolveDatabasePath,
 } from '@yieldrail/persistence';
 import {
   HorizonServerGateway,
@@ -93,7 +94,9 @@ export function createContainer(
   };
 
   const database = openMigratedDatabase({
-    filename: options.databasePath ?? env.DATABASE_PATH ?? './yieldrail.sqlite',
+    // Same absolute path for every opener, whatever the cwd: the API runs
+    // from apps/api/, scripts from scripts/ (seed included).
+    filename: options.databasePath ?? resolveDatabasePath(env),
   });
   if (!database.ok) return database;
   const db = database.value;

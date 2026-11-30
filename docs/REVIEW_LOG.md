@@ -416,3 +416,25 @@ Verification:
 - Smoke servers stopped, `*-shm`/`*-wal` artifacts removed, nothing from the smoke run committed; crown jewels (`money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `ports/*`) untouched.
 
 Merge-order note: `pnpm dev:web` targets `@yieldrail/web`, which lands with Task #11 (`task/11-dashboard`). Until #11 merges, that alias exits 0 as a silent no-op (pnpm matches no project); all four commands work once both branches are in.
+
+## Fix — one database path for API and scripts + Node version parity (`task/fix-db-and-node`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/fix-db-and-node` cut from `task/fix-env-and-scripts` @ `15960ff` (stacked: main → #10 → fix-env → this), per the reviewer's "stacked, all now" decision.
+
+**1. `resolveDatabasePath(env)` — one absolute path for every opener (`packages/persistence/src/db-path.ts`, exported from the `@yieldrail/persistence` barrel).**
+- Repo root is module-relative (`new URL('../../../', import.meta.url)`), the same pattern as `apps/api/src/env.ts` — never `process.cwd()`. The API runs with cwd `apps/api/` and scripts with cwd `scripts/`, so the old cwd-relative `./yieldrail.sqlite` gave each opener a different file (the 13a seed would have written one file while the API read another — the demo would show zeros).
+- Semantics: `:memory:` passes through (SQLite sentinel, not a path); an absolute `DATABASE_PATH` passes through; a relative one resolves against the repo root; unset/blank defaults to `<repo-root>/yieldrail.sqlite`.
+- The API container now calls it: `options.databasePath ?? resolveDatabasePath(env)` — the explicit `:memory:` option path used by the test harness is untouched. No script opens the DB directly today (`fund-accounts`/`issue-assets` use `state.json` + Horizon); the 13a seed goes through this same container, so it inherits the fix automatically.
+- Test (`db-path.test.ts`): from cwd `apps/api/` and cwd `scripts/` the resolver returns the identical absolute path; a nested cwd cannot move the default or a relative path; absolute paths and `:memory:` pass through.
+
+**2. Stray DB migrated.** `apps/api/yieldrail.sqlite` → `<repo-root>/yieldrail.sqlite` (follows the new default; gitignored either way). `.gitignore` gains `*.sqlite-wal` / `*.sqlite-shm` so WAL sidecars never reappear as untracked files. README + `docs/demo-script.md` fresh-DB commands now say `rm -f yieldrail.sqlite*`, and the README's "default is apps/api/…" explanation was corrected to the repo-root rule; `.env.example` documents that relative paths resolve against the repo root.
+
+**3. Node version parity.** `.nvmrc` = `24` (local major, running 24.20.0); CI changes `node-version: 20` → `node-version-file: .nvmrc`, so local and CI cannot drift again. `engines: >=20` stays as the floor. Per instructions the `@stellar/stellar-sdk@15.1.0` pin was **not** touched — its "last version supporting Node 20" rationale is now moot and should be revisited separately.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **40 files / 200 tests pass** (stacked base 39/194; +1 file, +3 tests).
+- Crown jewels untouched; money stays bigint; every new file well under 250 lines (`db-path.ts` 33, `db-path.test.ts` 71).
+- The migrated root DB is gitignored and nothing from the local environment is committed.

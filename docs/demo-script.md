@@ -8,7 +8,7 @@ cp .env.example .env
 pnpm install
 
 # 1. fresh DB (pre-0005 global accounts read as 0 otherwise)
-rm -f apps/api/yieldrail.sqlite*
+rm -f yieldrail.sqlite*
 
 # 2. ensure testnet accounts + secrets exist
 pnpm fund:accounts

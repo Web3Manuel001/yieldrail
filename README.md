@@ -14,7 +14,7 @@ cp .env.example .env
 pnpm install
 
 # 1. fresh DB (pre-0005 global accounts read as 0 otherwise)
-rm -f apps/api/yieldrail.sqlite*
+rm -f yieldrail.sqlite*
 
 # 2. ensure testnet accounts + secrets exist
 pnpm fund:accounts
@@ -31,8 +31,9 @@ pnpm dev:web
 
 The API loads the repo-root `.env` on boot (the path is resolved from the
 module, so the working directory doesn't matter); shell-exported values win
-over the file. The default SQLite file is `apps/api/yieldrail.sqlite` because
-pnpm runs the API script from its package directory.
+over the file. The default SQLite file is `<repo-root>/yieldrail.sqlite`,
+resolved from the repo root regardless of the working directory, so the API
+and every script open the same database.
 
 ## Architecture
 Fintech SDK/API → Compliance Passport → Order Orchestrator →
