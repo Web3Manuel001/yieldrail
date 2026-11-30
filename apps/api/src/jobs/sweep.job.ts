@@ -1,7 +1,8 @@
-import { AppError, err, ok, type Result, type SweepOutcome } from '@yieldrail/core';
+import { AppError, err, ok, type Result } from '@yieldrail/core';
 import cron from 'node-cron';
 
 import type { ApiContainer } from '../container';
+import { toTickOutcomeDto, type SweepTickSnapshot } from '../sweep-tick-store';
 
 /** Demo cadence: every 15 minutes. Override per environment, not in code. */
 export const DEFAULT_SWEEP_CRON = '*/15 * * * *';
@@ -23,32 +24,10 @@ export interface SweepJob {
   stop(): void;
 }
 
-/** bigint is not JSON-safe; log money as integer-minor strings. */
-function toLogRecord(outcome: SweepOutcome): Record<string, unknown> {
-  if (outcome.status === 'subscribed') {
-    return {
-      ruleId: outcome.ruleId,
-      status: outcome.status,
-      orderId: outcome.orderId,
-      replayed: outcome.replayed,
-      balanceMinor: outcome.balanceMinor.toString(),
-      usdcAmountMinor: outcome.usdcAmountMinor.toString(),
-    };
-  }
-  if (outcome.status === 'skipped') {
-    return { ruleId: outcome.ruleId, status: outcome.status, reason: outcome.reason };
-  }
-  return {
-    ruleId: outcome.ruleId,
-    status: outcome.status,
-    code: outcome.code,
-    message: outcome.message,
-  };
-}
-
 /**
- * Run a single sweep tick: execute the use-case and log one record per rule.
- * A tick failure is logged and returned; it never crashes the scheduler.
+ * Run a single sweep tick: execute the use-case, snapshot the outcome for
+ * GET /v1/sweeps, and log one record per rule. A tick failure is logged and
+ * returned; it never crashes the scheduler (and leaves no snapshot).
  */
 export async function runSweepTick(
   container: ApiContainer,
@@ -66,13 +45,21 @@ export async function runSweepTick(
     return err(result.error);
   }
 
-  for (const outcome of result.value.outcomes) {
-    const record = { event: 'sweep.outcome', runId, ...toLogRecord(outcome) };
+  const snapshot: SweepTickSnapshot = {
+    runId,
+    at: container.clock.now().toISOString(),
+    outcomes: result.value.outcomes.map(toTickOutcomeDto),
+  };
+  container.sweepTicks.record(snapshot);
+
+  // bigint is not JSON-safe; the DTO already renders money as strings.
+  for (const outcome of snapshot.outcomes) {
+    const record = { event: 'sweep.outcome', runId, ...outcome };
     if (outcome.status === 'failed') logger?.warn(record);
     else logger?.info(record);
   }
 
-  return ok(result.value.outcomes.length);
+  return ok(snapshot.outcomes.length);
 }
 
 /**

@@ -9,8 +9,7 @@ import {
   type Result,
 } from '@yieldrail/core';
 
-const MS_PER_DAY = 86_400_000n;
-const DAYS_PER_YEAR = 365n;
+const MS_PER_YEAR = 365n * 86_400_000n;
 const BPS_PER_UNIT = 10_000n;
 const DEFAULT_ANNUAL_RATE_BPS = 500n;
 
@@ -27,18 +26,19 @@ export interface AccrualNavOptions {
 
 /**
  * Deterministic accrual NAV: the price grows from a base at a fixed annual
- * rate, accrued over whole elapsed days. Integer math only, with a single
- * rounding step via `mulDivRoundDown` (round DOWN, so the fund never
+ * rate continuously over elapsed time (sub-day precision, so a live demo
+ * can watch the value tick up between polls). Integer math only, with a
+ * single rounding step via `mulDivRoundDown` (round DOWN, so the fund never
  * overstates its NAV), and the result is a pure function of
- * (base, rate, elapsed days) — the same inputs always produce the same NAV:
+ * (base, rate, elapsed) — the same inputs always produce the same NAV:
  *
- *   nav = base * (1 + annualRateBps * elapsedDays / (365 * 10000))
- *       = base + floor(base * annualRateBps * elapsedDays / (365 * 10000))
+ *   nav = base * (1 + annualRateBps * elapsedMs / (365 * 10000 * 86_400_000))
+ *       = base + floor(base * annualRateBps * elapsedMs / (365 * 10000 * 86_400_000))
  *
  * This is the scaled form `base * (1e7 + growthScaled) / 1e7` with the 1e7
  * cancelling exactly; computing `base + growth` keeps each division integer
  * and exact per stroop of principal. Because floor() is non-decreasing,
- * more elapsed days can never lower the NAV.
+ * more elapsed time can never lower the NAV.
  */
 export function createAccrualNavAdapter(options: AccrualNavOptions): NavPort {
   const base = options.baseNavScaled ?? STROOPS_PER_UNIT;
@@ -65,15 +65,14 @@ export function createAccrualNavAdapter(options: AccrualNavOptions): NavPort {
         return err(new AppError('INTERNAL', 'Clock returned an invalid time'));
       }
 
-      // A clock before startedAt accrues nothing; days are whole (floored).
+      // A clock before startedAt accrues nothing.
       const now = BigInt(nowMs);
-      const elapsed = now > startedAt ? now - startedAt : 0n;
-      const elapsedDays = elapsed / MS_PER_DAY;
+      const elapsedMs = now > startedAt ? now - startedAt : 0n;
 
       const growth = mulDivRoundDown(
         base,
-        annualRateBps * elapsedDays,
-        DAYS_PER_YEAR * BPS_PER_UNIT,
+        annualRateBps * elapsedMs,
+        BPS_PER_UNIT * MS_PER_YEAR,
       ).result;
       return ok(base + growth);
     },

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import type { ApiContainer } from '../container';
+import type { SweepTickSnapshot } from '../sweep-tick-store';
 import { sendError } from './http-error';
 
 /** Integer-minor amounts, as strings, exactly like the orders API. */
@@ -41,6 +42,24 @@ function toRuleResponse(rule: SweepRule) {
     keepIdleMinor: rule.keepIdleMinor.toString(),
     minSweepMinor: rule.minSweepMinor.toString(),
     enabled: rule.enabled,
+  };
+}
+
+/**
+ * The queried investor's slice of the last tick. Outcomes are per rule, so
+ * other investors' results are dropped; `lastTick` is null until a tick has
+ * run (a tick with none of this investor's rules keeps an empty outcome
+ * list — it still proves the scheduler ran).
+ */
+function toLastTickResponse(
+  tick: SweepTickSnapshot | null,
+  ruleIds: ReadonlySet<string>,
+) {
+  if (tick === null) return null;
+  return {
+    runId: tick.runId,
+    at: tick.at,
+    outcomes: tick.outcomes.filter((outcome) => ruleIds.has(outcome.ruleId)),
   };
 }
 
@@ -94,6 +113,12 @@ export function registerSweepRoutes(
     const rules = container.sweepRules.listByInvestor(query.data.investorId);
     if (!rules.ok) return sendError(reply, rules.error);
 
-    return reply.status(200).send({ rules: rules.value.map(toRuleResponse) });
+    return reply.status(200).send({
+      rules: rules.value.map(toRuleResponse),
+      lastTick: toLastTickResponse(
+        container.sweepTicks.last(),
+        new Set(rules.value.map((rule) => rule.id)),
+      ),
+    });
   });
 }

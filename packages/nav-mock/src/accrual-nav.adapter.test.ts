@@ -79,7 +79,7 @@ describe('accrual NAV adapter', () => {
     expect(navAt(nav)).toBe(10_000_002n);
   });
 
-  it('does not accrue until a full day has passed', () => {
+  it('accrues continuously below the day boundary', () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -87,10 +87,20 @@ describe('accrual NAV adapter', () => {
       annualRateBps: 500n,
     });
 
-    clock.advanceMs(DAY_MS - 1);
-    expect(navAt(nav)).toBe(STROOPS_PER_UNIT);
-    clock.advanceMs(1);
-    expect(navAt(nav)).toBe(10_001_369n); // floor(1e7 * 500 / 3_650_000)
+    // Sub-day precision: growth accumulates per millisecond, floored to
+    // whole stroops, so the value visibly ticks up between polls.
+    const samples: Array<[number, bigint]> = [
+      [60_000, 10_000_000n], // 1 min: floor(0.95) = 0
+      [120_000, 10_000_001n], // 2 min: floor(1.90) = 1
+      [3_600_000, 10_000_057n], // 1 h: floor(57.07) = 57
+      [43_200_000, 10_000_684n], // 12 h: floor(684.93) = 684
+    ];
+    let elapsed = 0;
+    for (const [at, expected] of samples) {
+      clock.advanceMs(at - elapsed);
+      elapsed = at;
+      expect(navAt(nav)).toBe(expected);
+    }
   });
 
   it('increases monotonically with elapsed time', () => {

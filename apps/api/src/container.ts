@@ -42,6 +42,7 @@ import {
 } from './fixture-policy.adapter';
 import { InMemoryEventBus } from './in-memory-event-bus';
 import { resolveNavPort } from './nav-config';
+import { createSweepTickStore, type SweepTickStore } from './sweep-tick-store';
 import { systemClock } from './system-clock';
 
 export interface ContainerOptions {
@@ -74,6 +75,8 @@ export interface ApiContainer {
   readonly products: readonly string[];
   readonly eventBus: EventBusPort;
   readonly clock: ClockPort;
+  /** Latest sweep tick snapshot (in-memory, non-durable). */
+  readonly sweepTicks: SweepTickStore;
   close(): void;
 }
 
@@ -238,6 +241,7 @@ export function createContainer(
     products: options.products ?? DEMO_PRODUCT_IDS,
     eventBus,
     clock,
+    sweepTicks: createSweepTickStore(),
     close: () => db.close(),
   });
 }
