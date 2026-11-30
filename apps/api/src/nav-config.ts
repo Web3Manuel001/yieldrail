@@ -15,6 +15,8 @@ import { createAccrualNavAdapter } from '@yieldrail/nav-mock';
  *   NAV_BASE            NAV at NAV_STARTED_AT, decimal (default 1.0000000)
  *   NAV_ANNUAL_RATE_BPS annual accrual in basis points (default 500 = 5%)
  *   NAV_STARTED_AT      ISO instant accrual begins (default: this container's clock)
+ *   NAV_TIME_SCALE      simulated-time multiplier on elapsed ms (default 1;
+ *                       the demo sets 86400 so one real second ≈ one day)
  *
  * A blank value means "use the default"; a malformed value fails the boot
  * with VALIDATION rather than silently guessing. The demo sets
@@ -62,10 +64,18 @@ export function resolveNavPort(
     startedAt = parsed;
   }
 
+  const scaleRaw = orDefault(env.NAV_TIME_SCALE, '1');
+  if (!/^\d{1,12}$/.test(scaleRaw) || BigInt(scaleRaw) < 1n) {
+    return err(
+      new AppError('VALIDATION', 'NAV_TIME_SCALE must be a positive integer'),
+    );
+  }
+
   return ok(
     createAccrualNavAdapter({
       baseNavScaled: base,
       annualRateBps: BigInt(rateRaw),
+      timeScale: BigInt(scaleRaw),
       startedAt,
       clock,
     }),

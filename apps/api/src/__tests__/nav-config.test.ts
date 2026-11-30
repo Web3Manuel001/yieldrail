@@ -38,6 +38,27 @@ describe('resolveNavPort', () => {
     expect(navOf(result)).toBe(40_000_000n); // 2.0 + 100% of 2.0
   });
 
+  it('applies NAV_TIME_SCALE as a simulated-time multiplier', () => {
+    // Started 10 s before NOW: at 86400x that is ~10 simulated days.
+    const accelerated = resolveNavPort(
+      {
+        NAV_STARTED_AT: '2026-11-22T08:59:50.000Z',
+        NAV_TIME_SCALE: '86400',
+      },
+      clock,
+    );
+    expect(navOf(accelerated)).toBe(10_013_698n);
+
+    // Real time (explicit 1 or blank = default): 10 s accrues nothing yet.
+    for (const timeScale of ['1', '']) {
+      const real = resolveNavPort(
+        { NAV_STARTED_AT: '2026-11-22T08:59:50.000Z', NAV_TIME_SCALE: timeScale },
+        clock,
+      );
+      expect(navOf(real)).toBe(10_000_000n);
+    }
+  });
+
   it('fails the boot on malformed configuration', () => {
     const bad: Array<Record<string, string>> = [
       { NAV_BASE: 'not-a-number' },
@@ -46,6 +67,9 @@ describe('resolveNavPort', () => {
       { NAV_ANNUAL_RATE_BPS: '5.5' },
       { NAV_ANNUAL_RATE_BPS: '-100' },
       { NAV_STARTED_AT: 'yesterday' },
+      { NAV_TIME_SCALE: '0' },
+      { NAV_TIME_SCALE: '-1' },
+      { NAV_TIME_SCALE: 'daily' },
     ];
     for (const env of bad) {
       const result = resolveNavPort(env, clock);

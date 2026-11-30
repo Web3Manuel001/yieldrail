@@ -103,6 +103,36 @@ describe('accrual NAV adapter', () => {
     }
   });
 
+  it('accelerates elapsed time with a configured scale', () => {
+    const clock = fakeClock();
+    const nav = createAccrualNavAdapter({
+      startedAt: START,
+      clock,
+      annualRateBps: 500n,
+      timeScale: 86_400n,
+    });
+
+    // 10 real seconds ≈ 10 simulated days at 86400x (1 s ≈ 1 day).
+    clock.advanceMs(10_000);
+    const accelerated = navAt(nav);
+    expect(accelerated).toBeGreaterThan(STROOPS_PER_UNIT); // strictly climbs
+    expect(accelerated).toBe(10_013_698n); // +10 days at 5% = floor(13698.63)
+  });
+
+  it('leaves real-time accrual unchanged when the scale is 1', () => {
+    const clock = fakeClock();
+    const nav = createAccrualNavAdapter({
+      startedAt: START,
+      clock,
+      annualRateBps: 500n,
+      timeScale: 1n,
+    });
+
+    // 10 s at 5% accrues floor(0.158) stroops — not yet one stroop.
+    clock.advanceMs(10_000);
+    expect(navAt(nav)).toBe(STROOPS_PER_UNIT);
+  });
+
   it('increases monotonically with elapsed time', () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
@@ -172,6 +202,20 @@ describe('accrual NAV adapter', () => {
         startedAt: START,
         clock,
         annualRateBps: -1n,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      createAccrualNavAdapter({
+        startedAt: START,
+        clock,
+        timeScale: 0n,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      createAccrualNavAdapter({
+        startedAt: START,
+        clock,
+        timeScale: -1n,
       }),
     ).toThrow(RangeError);
     expect(() =>
