@@ -58,23 +58,31 @@ onboarding task authorizes it.
 
 Circle's testnet USDC is issued by Circle, not by this project. The faucet is a
 web app with a captcha, so it **cannot be scripted or run in CI**; a human must
-do this step once per fresh investor account:
+do this step once per fresh investor **and issuer** account:
 
 1. Open <https://faucet.circle.com> in a browser.
 2. Select **Stellar Testnet** as the network.
 3. Paste the investor public key (`INVESTOR_PUBLIC_KEY`).
 4. Complete the captcha and request testnet USDC.
-5. Copy the USDC issuer address shown by the faucet into `.env`:
+5. Repeat for the issuer public key (`ISSUER_PUBLIC_KEY`) — the issuer is the
+   fund's USDC custody: subscriptions are collected to it and redemptions are
+   paid out of it. `pnpm seed:demo` fails with a clear message while either
+   account holds 0 USDC.
+6. Copy the USDC issuer address shown by the faucet into `.env`:
 
    ```dotenv
    USDC_ASSET_CODE=USDC
    USDC_ISSUER=<issuer address shown by the faucet>
    ```
 
-The investor must already have a USDC trustline for that issuer, otherwise the
-faucet payment fails. Use Stellar Laboratory (**Change Trust** operation) or the
-adapter's `changeTrust` operation with `USDC_ASSET_CODE`/`USDC_ISSUER`; sign with
-`INVESTOR_SECRET`, then re-request from the faucet.
+The seed creates the USDC trustlines for **both** accounts before it checks
+balances, so the recommended order is: run `pnpm seed:demo` once (it stops
+with faucet instructions), fund both accounts above, then re-run it. If you
+need a trustline without the seed, use Stellar Laboratory (**Change Trust**
+operation) or the adapter's `changeTrust` with `USDC_ASSET_CODE`/`USDC_ISSUER`,
+sign with `INVESTOR_SECRET` (or `ISSUER_SECRET`), then re-request from the
+faucet. The seed never sends `allowTrust` for Circle USDC — Circle's issuer
+flags apply, and their USDC does not gate holders.
 
 > Testnet resets happen without notice. If the faucet or an asset disappears,
 > re-run `pnpm fund:accounts` and `pnpm issue:assets`; no code changes or

@@ -1,17 +1,17 @@
-import { formatUnits, parseUnits, stroops } from '@yieldrail/core';
+import { formatUnits, stroops } from '@yieldrail/core';
 
-import { requireEnv } from './env-file';
 import { describeBody, expectOk, type SeedApi } from './seed-api';
-import type { SeedAsset, SeedChain, SeedRole } from './seed-chain';
+import type { SeedChain } from './seed-chain';
+import {
+  FAUCET_URL,
+  KEEP_IDLE_USDC,
+  SEED_JURISDICTION,
+  SEED_PRODUCT_ID,
+  resolveSeedConfig,
+} from './seed-config';
 
 export const SEED_INVESTOR_ID = 'demo-investor';
 
-const SEED_JURISDICTION = 'NG';
-const SEED_PRODUCT_ID = 'USTBL';
-const DEFAULT_SUBSCRIBE_USDC = '500';
-const KEEP_IDLE_USDC = '100';
-const MOCK_USDC_TARGET = '1000';
-const FAUCET_URL = 'https://faucet.circle.com';
 const SUBSCRIBE_KEY = `seed:subscribe:${SEED_INVESTOR_ID}:${SEED_PRODUCT_ID}:v1`;
 
 export interface SeedDeps {
@@ -36,42 +36,15 @@ export interface SeedResult {
 }
 
 /**
- * Seed the demo loop end to end. Every step is idempotent: a second run
- * reuses funded accounts, existing trustlines, the onboarded investor, the
- * upserted sweep rule and the settled order — nothing is funded twice.
- *
- * Chain steps run first (trustlines, mock issuance), API steps second
- * (onboard, sweep rule, one subscribe, position read). The sweep rule is
- * registered disabled so the demo toggles it live and so no cron tick can
- * race the subscribe.
+ * Seed the demo loop end to end; every step is idempotent (a second run
+ * reuses accounts, trustlines, investor, rule and order). Chain steps run
+ * first, API steps second; the sweep rule is registered disabled so no
+ * cron tick can race the subscribe.
  */
 export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   const { env, chain, api, log } = deps;
-
-  const issuer = requireEnv(env, 'ISSUER_PUBLIC_KEY');
-  const investor = requireEnv(env, 'INVESTOR_PUBLIC_KEY');
-  const usdc: SeedAsset = {
-    code: env.USDC_ASSET_CODE ?? 'USDC',
-    issuer:
-      env.USDC_ISSUER !== undefined && env.USDC_ISSUER !== ''
-        ? env.USDC_ISSUER
-        : issuer,
-  };
-  const ustbl: SeedAsset = { code: env.USTBL_ASSET_CODE ?? 'USTBL', issuer };
-
-  // We control the issuer -> mock USDC we can mint. Anyone else (Circle)
-  // is external: their flags apply and only their faucet can fund the demo.
-  const controlledBy: SeedRole | null =
-    usdc.issuer === issuer
-      ? 'issuer'
-      : usdc.issuer === env.DISTRIBUTOR_PUBLIC_KEY
-        ? 'distributor'
-        : null;
-  const usdcMode: 'mock' | 'external' = controlledBy === null ? 'external' : 'mock';
-
-  const keepIdleMinor = parseUnits(KEEP_IDLE_USDC);
-  const subscribeUsdc = env.SEED_SUBSCRIBE_USDC ?? DEFAULT_SUBSCRIBE_USDC;
-  const subscribeMinor = parseUnits(subscribeUsdc);
+  const cfg = resolveSeedConfig(env);
+  const { issuer, investor, usdc, ustbl, controlledBy, usdcMode } = cfg;
 
   // Fail fast — before touching the chain — when the API is not up yet.
   const health = await api.request({ method: 'GET', path: '/health' });
@@ -107,7 +80,20 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     });
   }
 
-  const target = parseUnits(MOCK_USDC_TARGET);
+  // The issuer is the fund's USDC custody (collect destination, redeem
+  // source). When we don't issue USDC ourselves it is a plain holder and
+  // needs its own line — never allowTrust: only the real issuer can
+  // authorize. In mock-via-issuer mode the line is implicit, so skip.
+  if (controlledBy !== 'issuer') {
+    const issuerLine = await chain.ensureTrustline('issuer', usdc);
+    log({
+      step: 'trustline.usdc.issuer',
+      holder: issuer,
+      hash: issuerLine.hash ?? 'already-present',
+    });
+  }
+
+  const target = cfg.mockTargetMinor;
   let available = await chain.balance('investor', usdc);
   if (controlledBy !== null) {
     if (available < target) {
@@ -140,10 +126,25 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     log({ step: 'usdc.faucet-balance', balance: formatUnits(available) });
   }
 
-  if (available < subscribeMinor + keepIdleMinor) {
+  if (available < cfg.subscribeMinor + cfg.keepIdleMinor) {
     throw new Error(
-      `Investor ${investor} holds ${formatUnits(available)} ${usdc.code} but the demo needs ${subscribeUsdc} to subscribe plus ${KEEP_IDLE_USDC} kept idle. Use the Circle faucet (${FAUCET_URL}), set SEED_SUBSCRIBE_USDC lower, or switch to a mock USDC issuer (docs/stellar-setup.md §4).`,
+      `Investor ${investor} holds ${formatUnits(available)} ${usdc.code} but the demo needs ${cfg.subscribeUsdc} to subscribe plus ${KEEP_IDLE_USDC} kept idle. Use the Circle faucet (${FAUCET_URL}), set SEED_SUBSCRIBE_USDC lower, or switch to a mock USDC issuer (docs/stellar-setup.md §4).`,
     );
+  }
+
+  // External mode: the issuer must hold faucet USDC too — it receives the
+  // collected subscriptions and pays redemptions out of that balance.
+  if (controlledBy === null) {
+    const issuerBalance = await chain.balance('issuer', usdc);
+    if (issuerBalance === 0n) {
+      throw new Error(
+        `Issuer ${issuer} holds 0 ${usdc.code} — the fund's USDC custody account must be faucet-funded as well (it receives subscriptions and pays redemptions). Open ${FAUCET_URL}, pick Stellar Testnet, paste the issuer public key (its trustline now exists), complete the captcha, then re-run "pnpm seed:demo".`,
+      );
+    }
+    log({
+      step: 'usdc.issuer-faucet-balance',
+      balance: formatUnits(issuerBalance),
+    });
   }
 
   const ustblLine = await chain.ensureTrustline('investor', ustbl);
@@ -181,7 +182,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
       body: {
         investorId: SEED_INVESTOR_ID,
         productId: SEED_PRODUCT_ID,
-        keepIdleMinor: keepIdleMinor.toString(),
+        keepIdleMinor: cfg.keepIdleMinor.toString(),
         enabled: false,
       },
     }),
@@ -189,7 +190,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   );
   log({
     step: 'sweep.rule-registered',
-    keepIdleMinor: keepIdleMinor.toString(),
+    keepIdleMinor: cfg.keepIdleMinor.toString(),
     enabled: false,
   });
 
@@ -201,7 +202,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
       kind: 'subscribe',
       investorId: SEED_INVESTOR_ID,
       productId: SEED_PRODUCT_ID,
-      usdcAmount: subscribeUsdc,
+      usdcAmount: cfg.subscribeUsdc,
     },
   });
   if (orderResponse.status !== 200) {
@@ -214,7 +215,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     step: 'order.subscribed',
     id: order.id,
     status: order.status,
-    usdcAmount: subscribeUsdc,
+    usdcAmount: cfg.subscribeUsdc,
     collectTxHash: order.collectTxHash,
     mintTxHash: order.mintTxHash,
     sharesMinor: order.sharesMinor,
@@ -236,9 +237,9 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     step: 'seed-demo.complete',
     investorId: SEED_INVESTOR_ID,
     usdcMode,
-    subscribedUsdc: subscribeUsdc,
+    subscribedUsdc: cfg.subscribeUsdc,
     position,
   });
 
-  return { investorId: SEED_INVESTOR_ID, usdcMode, subscribedUsdc: subscribeUsdc, position };
+  return { investorId: SEED_INVESTOR_ID, usdcMode, subscribedUsdc: cfg.subscribeUsdc, position };
 }

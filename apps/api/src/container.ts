@@ -41,10 +41,10 @@ import {
   createFixturePolicyPort,
   DEMO_PRODUCT_IDS,
 } from './fixture-policy.adapter';
-import { InMemoryEventBus } from './in-memory-event-bus';
 import { resolveNavPort } from './nav-config';
 import { createSweepTickStore, type SweepTickStore } from './sweep-tick-store';
 import { systemClock } from './system-clock';
+import { createConfiguredEventBus } from './webhook-event-bus';
 
 export interface ContainerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -170,7 +170,7 @@ export function createContainer(
   const orders = options.orderRepository ?? new SqliteOrderRepository(db);
   const sweepRules =
     options.sweepRuleRepository ?? new SqliteSweepRuleRepository(db);
-  const eventBus = options.eventBus ?? new InMemoryEventBus();
+  const eventBus = options.eventBus ?? createConfiguredEventBus(env);
   const clock = options.clock ?? systemClock;
   const policy = options.policyPort ?? createFixturePolicyPort();
   let nav: NavPort | undefined = options.navPort;

@@ -466,3 +466,31 @@ Verification:
 - Live against testnet + the running API: run 1 funds/trustlines/mints/orders (all hashes printed, order SETTLED); run 2 reuses everything (no new hashes, replayed order) and honestly refills the 500 USDC the subscribe spent with a **new** payment; run 3 reaches steady state (`usdc.already-funded balance 1000`, zero chain writes); after the ≤250-line refactor a final run reproduced steady state; API-down runs fail fast with the `pnpm dev:api` hint and exit 1.
 - Every file ≤250 lines (largest `seed-steps.ts` 244); money stays bigint (`Stroops` brand enforced by the compiler); crown jewels untouched.
 - `migrations/0007_ledger_guards.sql` is uncommitted work from another session — deliberately excluded from this commit.
+
+## Real-USDC readiness + signed webhook event bus (`task/real-usdc-webhooks`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/real-usdc-webhooks` cut from `task/13a-seed-demo` @ `e45f70c` (stacked: main → #10 → fix-env → fix-db → 13a → this).
+
+**1. Part A — seed readiness for external (Circle) USDC.**
+- The issuer is the fund's USDC custody (`subscribe.saga.ts` collects investor USDC **to `issuerAddress`**, redeem pays out of it). When `USDC_ISSUER` is not our own issuer (Circle, or the distributor mock) the issuer is a plain holder, so the seed now also creates **its USDC trustline** (`trustline.usdc.issuer`) before any balance check — the faucet needs the line to exist, and one faucet round can then fund both accounts. In mock-via-issuer mode no line is created: the issuer holds its own issued asset implicitly (proven by the live settle in 13a).
+- Never `allowTrust` for the issuer's line: only the real issuer can authorize, and Circle does not gate holders — the seed only ever authorizes the investor line when *our* issuer gates USDC.
+- External mode now hard-fails when the **issuer** holds 0 USDC with a faucet instruction naming the custody role; the investor checks (0 → faucet error, `< 600` → shortfall error) are unchanged. `USDC_ISSUER` stays env-only with an empty default — verified no address is hardcoded anywhere in `*.ts`.
+- `docs/stellar-setup.md` §3 rewritten for the seed flow: fund **both** investor and issuer, recommended order (run seed → it stops with instructions → faucet → re-run), Laboratory kept as fallback. `docs/demo-script.md` Circle note updated to match.
+- To stay under the 250-line cap, seed config resolution (`resolveSeedConfig`: assets, mock/external detection, amounts) moved to `scripts/seed-config.ts`; `seed-steps.ts` is the use-case only (245 lines).
+
+**2. Part B — `WebhookEventBus implements EventBusPort` (`apps/api/src/webhook-event-bus.ts`).**
+- Signs each event: `x-yieldrail-signature: sha256=<hex>` = HMAC-SHA256 over `${timestamp}.${body}` with `x-yieldrail-timestamp` (unix seconds) so receivers can reject stale replays; body is the JSON `DomainEvent`.
+- **Fire-and-forget**: `publish()` resolves immediately and never rejects — delivery runs detached (`inflight` set + `drain()` hook for tests/shutdown), so a dead endpoint cannot block or fail a use-case. Retries on any non-2xx/network error with exponential backoff (250 ms, 500 ms), max 3 attempts, then one `webhook.dead-letter` structured log (event type, attempts, last failure, URL — never the secret or the payload).
+- Config: `WEBHOOK_URL` + `WEBHOOK_SECRET` (both in `.env.example`, which already shipped the secret); URL unset → in-memory bus as before; URL set but blank secret → warning log + in-memory fallback (an unsigned webhook is worthless to the receiver). The container change is exactly one line (`createConfiguredEventBus(env)`), keeping `container.ts` at its 250-line cap.
+- No new dependency: Node's built-in `node:crypto` HMAC + global `fetch`.
+
+Tests: `apps/api/src/__tests__/webhook-event-bus.test.ts` (5) — signature recomputed independently from the captured request (catches any signed-string drift); 500→500→200 retries with exact backoff `[250, 500]`; give-up after 3 attempts with the dead-letter record (asserts no secret/payload leakage); `publish` resolves while the endpoint is down and the failure only reaches the log; `createConfiguredEventBus` wiring (both-set → webhook, otherwise in-memory, warning on URL-without-secret). `seed-demo.test.ts` +1: external mode creates the issuer trustline and fails cleanly (no API writes) when the issuer custody is unfunded; the funded case pins the issuer line + balance log.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **42 files / 212 tests pass** (stacked base 41/206; +1 file, +6 tests).
+- **Live signed delivery**: API booted with `WEBHOOK_URL`/`WEBHOOK_SECRET` exported; two real `order.settled` events (fresh testnet subscribes) arrived at a local receiver that recomputed the HMAC — both `valid: true` with correct 10-digit timestamps.
+- **Live dead-letter**: receiver stopped, third subscribe still settled (`SETTLED`, HTTP 200) and the API logged `webhook.dead-letter` with `attempts:3` ~1 s later; health stayed `{"ok":true}`. The receiver's 401-on-bad-signature branch and unit tests cover tamper rejection.
+- Line caps respected (`seed-steps.ts` 245, `container.ts` 250, `webhook-event-bus.ts` 135); crown jewels untouched; `.env` never modified (webhook vars shell-exported for the smoke only); `migrations/0007_ledger_guards.sql` still excluded (other session's work); local smoke DB state is gitignored and reset by the documented `rm -f yieldrail.sqlite*` run-order step.

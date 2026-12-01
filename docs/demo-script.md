@@ -59,9 +59,12 @@ Notes:
   API and fails fast with a `pnpm dev:api` hint if it cannot reach it.
 - **Circle-faucet mode** (`USDC_ISSUER` set to an external issuer,
   `docs/stellar-setup.md` §3): the seed never mints and never sends
-  `allowTrust` — Circle's flags apply. The investor needs ≥ 600 USDC
-  (500 subscribe + 100 keep-idle) or the seed stops with faucet
-  instructions; with zero USDC it fails immediately.
+  `allowTrust` — Circle's flags apply. It creates the USDC trustlines for
+  the investor **and** the issuer (the fund's USDC custody), then checks
+  balances: the investor needs ≥ 600 USDC (500 subscribe + 100 keep-idle)
+  and the issuer needs faucet USDC too, or the seed stops with faucet
+  instructions naming the short account; with zero USDC on either it fails
+  immediately.
 
 ## The pitch
 

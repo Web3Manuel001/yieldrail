@@ -106,9 +106,11 @@ describe('runSeed', () => {
       runSeed({ env, chain: fakes.chain, api: api.api, log: () => {} }),
     ).rejects.toThrow(/faucet\.circle\.com/);
 
-    // The trustline exists (the faucet requires it), but nothing is minted
-    // or authorized, and the API is untouched.
+    // Both trustlines exist (the faucet requires them — the issuer is the
+    // fund's USDC custody), but nothing is minted or authorized, and the API
+    // is untouched.
     expect(fakes.actions).toContain('trustline:investor:USDC');
+    expect(fakes.actions).toContain('trustline:issuer:USDC');
     expect(fakes.actions.some((a) => a.startsWith('pay:'))).toBe(false);
     expect(fakes.actions.some((a) => a.startsWith('authorize:'))).toBe(false);
     expect(api.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
@@ -119,13 +121,32 @@ describe('runSeed', () => {
     const api = fakeApi();
     const env = mockEnv({ USDC_ISSUER: 'CIRCLE-TESTNET-USDC-ISSUER' });
     fakes.balances.set('investor:USDC:CIRCLE-TESTNET-USDC-ISSUER', 700_0000000n);
+    fakes.balances.set('issuer:USDC:CIRCLE-TESTNET-USDC-ISSUER', 100_0000000n);
 
     const result = await runSeed({ env, chain: fakes.chain, api: api.api, log: () => {} });
 
     expect(result.usdcMode).toBe('external');
+    expect(fakes.actions).toContain('trustline:issuer:USDC');
     expect(fakes.actions.some((a) => a.startsWith('pay:'))).toBe(false);
     expect(fakes.actions.some((a) => a.startsWith('authorize:'))).toBe(false);
     expect(api.state.orders.size).toBe(1);
+  });
+
+  it('external USDC fails when the issuer custody account is unfunded', async () => {
+    const fakes = fakeChain();
+    const api = fakeApi();
+    const env = mockEnv({ USDC_ISSUER: 'CIRCLE-TESTNET-USDC-ISSUER' });
+    // Investor is faucet-funded, but the issuer (custody) is not.
+    fakes.balances.set('investor:USDC:CIRCLE-TESTNET-USDC-ISSUER', 700_0000000n);
+
+    await expect(
+      runSeed({ env, chain: fakes.chain, api: api.api, log: () => {} }),
+    ).rejects.toThrow(/custody/);
+
+    // The issuer trustline was created first, so one faucet round can fund
+    // both accounts — and the API stays untouched for a clean retry.
+    expect(fakes.actions).toContain('trustline:issuer:USDC');
+    expect(api.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
   });
 
   it('fails clearly when the subscribe amount exceeds the balance', async () => {
