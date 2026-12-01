@@ -381,3 +381,38 @@ Notes / decisions worth a look:
 - Root `dev:web` script added (`pnpm dev:web`); the API's existing `dev:api` is unchanged.
 
 **Addendum — `NAV_TIME_SCALE` (follow-up on this branch):** a new env var — a bigint multiplier on elapsed ms applied before the single rounding step: `growth = mulDivRoundDown(base, annualRateBps * elapsedMs * timeScale, 10_000 * 365 * 86_400_000)`. Default `1` = real time; the demo sets **86400** (1 real second ≈ 1 simulated day), so 10 s ≈ 10 days → NAV ≈ 1.00137 (100 USDC → 100.137), visibly climbing on the Positions poll. `resolveNavPort` parses `NAV_TIME_SCALE` (blank → default; non-integer or `< 1` → boot fails `VALIDATION`); the adapter rejects `timeScale < 1` with `RangeError` at construction, and it is a pure input like the rest — still no wall clock, still deterministic. Documented in `.env.example` ("accelerates simulated time for demonstration; production uses 1"), which now carries the demo value `NAV_TIME_SCALE=86400`. Tests at both levels: scale 86400 + 10 s → NAV strictly increases (exactly 10_013_698, +13_698 stroops) while scale 1 + 10 s → unchanged (10_000_000); malformed scales (`0`, `-1`, `daily`) → VALIDATION. Live smoke with the demo env: `GET /v1/nav/USTBL` reached `navScaled 10_011_386` after ~8.3 s of accrual — exactly `floor(8.311 d × 1369.86 stroops/day)`. Suite now **38 files / 194 tests** (+3), typecheck 8/8.
+## Fix — repo-root .env loading, root script aliases, documented run order
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/fix-env-and-scripts` cut from `main` @ `b7050e9`.
+
+Three fixes for the broken documented run order (`pnpm dev:api` died with `ISSUER_PUBLIC_KEY and ISSUER_SECRET are required`; `pnpm issue:assets` → `Command not found`):
+
+**1. The API loads the repo-root `.env` before `createContainer` (`apps/api/src/env.ts` + `index.ts`).**
+- `ROOT_ENV_PATH` is resolved from the module location (`new URL('../../../.env', import.meta.url)` → repo root), never from `process.cwd()` — pnpm runs the API script with cwd `apps/api/`, so a cwd-relative path would miss the file.
+- Uses Node's built-in `process.loadEnvFile(path)` (typed in the pinned `@types/node` 20.19.43, `@since v20.12.0`, present on the runtime Node 24.20.0): **no `dotenv` dependency added** (rule 8).
+- Its native semantics never overwrite keys already in `process.env`, so shell-exported values win over the file (asserted by test).
+- Missing file → `VALIDATION` boot error naming the path and the fix (`cp .env.example .env`), printed as structured JSON with `exit(1)` — not a silent skip (same shape as the existing container-failure path). An unavailable `loadEnvFile` (Node < 20.12) fails the same way.
+- Loading happens before `PORT` is read and before `createContainer()`, so `.env` values (`PORT`, `SWEEP_CRON`, keys, `DATABASE_PATH`) all take effect.
+
+**2. Root script aliases (`package.json`).**
+- Added `issue:assets` → `pnpm --filter @yieldrail/scripts issue-assets` (the documented command previously hit `Command not found`) and `dev:web` → `pnpm --filter @yieldrail/web dev`.
+- Verified the rest point at real workspace scripts: `fund:accounts` → `fund-accounts` (exercised live in the reporter's transcript), `dev:api` → `dev` (exercised live here).
+
+**3. Run order documented in `README.md` (new "Run the demo" section) and `docs/demo-script.md` (new "Setup" section):** fresh DB → `pnpm fund:accounts` → `pnpm issue:assets` → `pnpm dev:api` → `pnpm dev:web`.
+- The fresh-DB step is `rm -f apps/api/yieldrail.sqlite*`: `DATABASE_PATH` defaults to the cwd-relative `./yieldrail.sqlite` and pnpm runs the API from `apps/api/`, so `rm -f yieldrail.sqlite` at the repo root would be a no-op.
+
+Tests (no new test deps): `apps/api/src/__tests__/env.test.ts` —
+- resolves the root `.env` from the module location while cwd is a nested temp dir containing a decoy `.env` (the decoy is never read; the error path names the root file);
+- does not override a pre-set env var while still loading new keys from the file;
+- missing file → `VALIDATION` error naming the path.
+
+Verification:
+- `pnpm typecheck`: all 7 workspace projects green (`apps/web` is absent on this branch — it lands with Task #11); safety flags ON.
+- `pnpm test`: **36 files / 176 tests pass** (baseline on `main`: 35 files / 173 tests; +1 file, +3 tests).
+- Live boot from a shell with **zero** issuer env vars (the exact failure from the report): `pnpm dev:api` → `Server listening`, `GET /health` → `{"ok":true}`, `GET /v1/nav/USTBL` → `{"navScaled":"10000000",…}` — previously this died with `ISSUER_PUBLIC_KEY and ISSUER_SECRET are required`.
+- `pnpm issue:assets` with `ISSUER_PUBLIC_KEY=` fails fast at `requireEnv` with `Missing required environment variable: ISSUER_PUBLIC_KEY` — proves the alias reaches the workspace script, with no network call.
+- Smoke servers stopped, `*-shm`/`*-wal` artifacts removed, nothing from the smoke run committed; crown jewels (`money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `ports/*`) untouched.
+
+Merge-order note: `pnpm dev:web` targets `@yieldrail/web`, which lands with Task #11 (`task/11-dashboard`). Until #11 merges, that alias exits 0 as a silent no-op (pnpm matches no project); all four commands work once both branches are in.
