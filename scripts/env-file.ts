@@ -66,3 +66,18 @@ export function upsertEnv(
 
   return `${output.join('\n')}\n`;
 }
+
+/**
+ * Require a key from a parsed env map, failing with an operator-readable
+ * hint naming the script that fills it in.
+ */
+export function requireEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string {
+  const value = env[key];
+  if (value === undefined || value === '') {
+    throw new Error(`Missing ${key} — run "pnpm fund:accounts" first.`);
+  }
+  return value;
+}
