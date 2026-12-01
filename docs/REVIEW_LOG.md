@@ -438,3 +438,31 @@ Verification:
 - `pnpm test`: **40 files / 200 tests pass** (stacked base 39/194; +1 file, +3 tests).
 - Crown jewels untouched; money stays bigint; every new file well under 250 lines (`db-path.ts` 33, `db-path.test.ts` 71).
 - The migrated root DB is gitignored and nothing from the local environment is committed.
+
+## Seed the demo loop end to end (`task/13a-seed-demo`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/13a-seed-demo` cut from `task/fix-db-and-node` @ `3c1124a` (stacked: main → #10 → fix-env → fix-db → this), per the reviewer's "stacked, all now" decision.
+
+**1. NAV_TIME_SCALE (13a part 1) — already on the stack via PR #10; nothing to change.** Verified: `nav-config.ts` parses `NAV_TIME_SCALE` (`/^\d{1,12}$/`, ≥1n else `VALIDATION`), `accrual-nav.adapter.ts` takes `timeScale?: bigint` (default 1n, `RangeError` below 1n) with `annualRateBps * elapsedMs * timeScale / (BPS_PER_UNIT * MS_PER_YEAR)`, and the required tests assert scale 86400 grows a 10 s position past 1 USDC (exact `10_013_698n`) while scale 1 does not move. This commit adds only parts 2–3.
+
+**2. `pnpm seed:demo` — an HTTP client of the running API, not an in-process container.** Files: `scripts/seed-steps.ts` (`runSeed` use-case, 244 lines), `scripts/seed-demo.ts` (CLI entry: env load, deps wiring, argv guard, 52 lines), `scripts/seed-chain.ts` (`SeedChain` port + real Horizon impl), `scripts/seed-api.ts` (`SeedApi` fetch impl + `expectOk`/`describeBody`), `scripts/seed-fakes.ts` + `scripts/seed-demo.test.ts`.
+- **Correction to the `task/fix-db-and-node` entry above:** the seed does *not* run inside the API container — it imports only `@yieldrail/stellar` + `@yieldrail/core` and talks to `pnpm dev:api` over HTTP. That respects "cross-module imports only via the public barrel" (scripts must not reach into `apps/api`) and keeps the API as the only composition root. The DB-path fix still matters: the API opens the resolved root-level DB, and the seed never opens SQLite at all — so both see one database by construction.
+- Run order consequence: the API must be up first; the seed fails fast with `start it with "pnpm dev:api"` (connection) or an `/health` error (unhealthy) before any chain write.
+- Every step is idempotent: `ensureFunded` skips funded accounts; `changeTrust` returns `null` when the line exists; `allowTrust` runs only when our issuer gates the asset and the line is unauthorized; mock USDC tops up **only to 1000** (memo `demo-investor:<stroops>` — the memo now encodes the amount because a fixed memo made `submitPayment` silently no-op the refill after the demo spent USDC; found and fixed in live runs); onboarding replays stored eligibility; the sweep rule upserts on `(investorId, productId)`; the subscribe carries a fixed `Idempotency-Key` so a second run returns the settled order.
+- Mock vs external USDC: `USDC_ISSUER` unset/ours → mock mode (mint + `allowTrust`, issuer flags apply); any other value (Circle) → external mode: never mint, never `allowTrust`, and **stop with faucet instructions** if the balance is 0, or if `balance < subscribe + 100 keep-idle` (≥ 600 USDC needed). No hardcoded Circle address; `USDC_ISSUER` is read from env with an empty default, as before.
+- Sweep rule is registered **disabled** (keep-idle 100 USDC): no cron tick can race the subscribe, and the dashboard toggle becomes the live demo step (pairs with the disable-before-redeem note below).
+- Amounts: mock target 1000 USDC, one subscribe of 500 USDC (`SEED_SUBSCRIBE_USDC` overrides), keep-idle 100. The script logs a step-by-step JSON line per action (every tx hash, balances, the final position) with a `correlationId`.
+- `scripts/package.json` gains `seed:demo` + a **workspace-only** dependency `@yieldrail/core: workspace:*` (needed for `parseUnits`/`formatUnits`/`stroops`; pnpm strict isolation would not resolve it otherwise). No external dependency or language added.
+
+**3. Docs.** `docs/demo-script.md` rewritten: exact run order (fresh DB → fund → issue → `dev:api` → `seed:demo` → `dev:web`), `NAV_TIME_SCALE=86400` + `SWEEP_CRON=*/10 * * * * *` as the demo values (1 real second ≈ 1 simulated day; a toggle shows a sweep within ~10 s — node-cron 4.6 accepts 6-field expressions), idempotence notes, the Circle ≥ 600 USDC note, and the pitch step: **disable the sweep rule before demonstrating redeem**, otherwise the next tick re-sweeps the returned USDC (post-redeem cooldown backlog). `README.md` gains `pnpm seed:demo` as step 5; `.env.example` documents `SEED_SUBSCRIBE_USDC` and the seconds-form `SWEEP_CRON`.
+
+Tests (`scripts/seed-demo.test.ts`, no new test deps): happy path asserts the exact chain action sequence, all three API request bodies + the idempotency key, the step order and the tx hashes in the log; second run asserts **zero repeated chain writes** and one rule/one order; external USDC fails at zero with the faucet URL and makes no API write; external with 700 USDC proceeds without minting; shortfall (`SEED_SUBSCRIBE_USDC=2000`) fails before any API write; unreachable API names `pnpm dev:api`.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **41 files / 206 tests pass** (stacked base 40/200; +1 file, +6 tests).
+- Live against testnet + the running API: run 1 funds/trustlines/mints/orders (all hashes printed, order SETTLED); run 2 reuses everything (no new hashes, replayed order) and honestly refills the 500 USDC the subscribe spent with a **new** payment; run 3 reaches steady state (`usdc.already-funded balance 1000`, zero chain writes); after the ≤250-line refactor a final run reproduced steady state; API-down runs fail fast with the `pnpm dev:api` hint and exit 1.
+- Every file ≤250 lines (largest `seed-steps.ts` 244); money stays bigint (`Stroops` brand enforced by the compiler); crown jewels untouched.
+- `migrations/0007_ledger_guards.sql` is uncommitted work from another session — deliberately excluded from this commit.

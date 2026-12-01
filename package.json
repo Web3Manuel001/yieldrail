@@ -21,7 +21,8 @@
     "dev:web": "pnpm --filter @yieldrail/web dev",
     "start:api": "pnpm --filter @yieldrail/api start",
     "fund:accounts": "pnpm --filter @yieldrail/scripts fund-accounts",
-    "issue:assets": "pnpm --filter @yieldrail/scripts issue-assets"
+    "issue:assets": "pnpm --filter @yieldrail/scripts issue-assets",
+    "seed:demo": "pnpm --filter @yieldrail/scripts seed:demo"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

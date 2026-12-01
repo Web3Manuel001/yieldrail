@@ -25,7 +25,11 @@ pnpm issue:assets
 # 4. terminal A — API on :3000
 pnpm dev:api
 
-# 5. terminal B — web (Vite, proxies /v1 and /health to :3000)
+# 5. terminal B — seed the demo loop (idempotent; prints every tx hash,
+#    a step-by-step log, and the resulting position)
+pnpm seed:demo
+
+# 6. terminal B — web (Vite, proxies /v1 and /health to :3000)
 pnpm dev:web
 ```
 

@@ -216,6 +216,9 @@ importers:
 
   scripts:
     dependencies:
+      '@yieldrail/core':
+        specifier: workspace:*
+        version: link:../packages/core
       '@yieldrail/stellar':
         specifier: workspace:*
         version: link:../packages/stellar
