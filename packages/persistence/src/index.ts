@@ -9,6 +9,7 @@ export {
   type PostEntryInput,
   type PostedEntry,
 } from './db';
+export { DEFAULT_DATABASE_FILENAME, resolveDatabasePath } from './db-path';
 export {
   defaultMigrationsDir,
   migrate,

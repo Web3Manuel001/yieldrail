@@ -381,3 +381,116 @@ Notes / decisions worth a look:
 - Root `dev:web` script added (`pnpm dev:web`); the API's existing `dev:api` is unchanged.
 
 **Addendum — `NAV_TIME_SCALE` (follow-up on this branch):** a new env var — a bigint multiplier on elapsed ms applied before the single rounding step: `growth = mulDivRoundDown(base, annualRateBps * elapsedMs * timeScale, 10_000 * 365 * 86_400_000)`. Default `1` = real time; the demo sets **86400** (1 real second ≈ 1 simulated day), so 10 s ≈ 10 days → NAV ≈ 1.00137 (100 USDC → 100.137), visibly climbing on the Positions poll. `resolveNavPort` parses `NAV_TIME_SCALE` (blank → default; non-integer or `< 1` → boot fails `VALIDATION`); the adapter rejects `timeScale < 1` with `RangeError` at construction, and it is a pure input like the rest — still no wall clock, still deterministic. Documented in `.env.example` ("accelerates simulated time for demonstration; production uses 1"), which now carries the demo value `NAV_TIME_SCALE=86400`. Tests at both levels: scale 86400 + 10 s → NAV strictly increases (exactly 10_013_698, +13_698 stroops) while scale 1 + 10 s → unchanged (10_000_000); malformed scales (`0`, `-1`, `daily`) → VALIDATION. Live smoke with the demo env: `GET /v1/nav/USTBL` reached `navScaled 10_011_386` after ~8.3 s of accrual — exactly `floor(8.311 d × 1369.86 stroops/day)`. Suite now **38 files / 194 tests** (+3), typecheck 8/8.
+## Fix — repo-root .env loading, root script aliases, documented run order
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/fix-env-and-scripts` cut from `main` @ `b7050e9`.
+
+Three fixes for the broken documented run order (`pnpm dev:api` died with `ISSUER_PUBLIC_KEY and ISSUER_SECRET are required`; `pnpm issue:assets` → `Command not found`):
+
+**1. The API loads the repo-root `.env` before `createContainer` (`apps/api/src/env.ts` + `index.ts`).**
+- `ROOT_ENV_PATH` is resolved from the module location (`new URL('../../../.env', import.meta.url)` → repo root), never from `process.cwd()` — pnpm runs the API script with cwd `apps/api/`, so a cwd-relative path would miss the file.
+- Uses Node's built-in `process.loadEnvFile(path)` (typed in the pinned `@types/node` 20.19.43, `@since v20.12.0`, present on the runtime Node 24.20.0): **no `dotenv` dependency added** (rule 8).
+- Its native semantics never overwrite keys already in `process.env`, so shell-exported values win over the file (asserted by test).
+- Missing file → `VALIDATION` boot error naming the path and the fix (`cp .env.example .env`), printed as structured JSON with `exit(1)` — not a silent skip (same shape as the existing container-failure path). An unavailable `loadEnvFile` (Node < 20.12) fails the same way.
+- Loading happens before `PORT` is read and before `createContainer()`, so `.env` values (`PORT`, `SWEEP_CRON`, keys, `DATABASE_PATH`) all take effect.
+
+**2. Root script aliases (`package.json`).**
+- Added `issue:assets` → `pnpm --filter @yieldrail/scripts issue-assets` (the documented command previously hit `Command not found`) and `dev:web` → `pnpm --filter @yieldrail/web dev`.
+- Verified the rest point at real workspace scripts: `fund:accounts` → `fund-accounts` (exercised live in the reporter's transcript), `dev:api` → `dev` (exercised live here).
+
+**3. Run order documented in `README.md` (new "Run the demo" section) and `docs/demo-script.md` (new "Setup" section):** fresh DB → `pnpm fund:accounts` → `pnpm issue:assets` → `pnpm dev:api` → `pnpm dev:web`.
+- The fresh-DB step is `rm -f apps/api/yieldrail.sqlite*`: `DATABASE_PATH` defaults to the cwd-relative `./yieldrail.sqlite` and pnpm runs the API from `apps/api/`, so `rm -f yieldrail.sqlite` at the repo root would be a no-op.
+
+Tests (no new test deps): `apps/api/src/__tests__/env.test.ts` —
+- resolves the root `.env` from the module location while cwd is a nested temp dir containing a decoy `.env` (the decoy is never read; the error path names the root file);
+- does not override a pre-set env var while still loading new keys from the file;
+- missing file → `VALIDATION` error naming the path.
+
+Verification:
+- `pnpm typecheck`: all 7 workspace projects green (`apps/web` is absent on this branch — it lands with Task #11); safety flags ON.
+- `pnpm test`: **36 files / 176 tests pass** (baseline on `main`: 35 files / 173 tests; +1 file, +3 tests).
+- Live boot from a shell with **zero** issuer env vars (the exact failure from the report): `pnpm dev:api` → `Server listening`, `GET /health` → `{"ok":true}`, `GET /v1/nav/USTBL` → `{"navScaled":"10000000",…}` — previously this died with `ISSUER_PUBLIC_KEY and ISSUER_SECRET are required`.
+- `pnpm issue:assets` with `ISSUER_PUBLIC_KEY=` fails fast at `requireEnv` with `Missing required environment variable: ISSUER_PUBLIC_KEY` — proves the alias reaches the workspace script, with no network call.
+- Smoke servers stopped, `*-shm`/`*-wal` artifacts removed, nothing from the smoke run committed; crown jewels (`money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `ports/*`) untouched.
+
+Merge-order note: `pnpm dev:web` targets `@yieldrail/web`, which lands with Task #11 (`task/11-dashboard`). Until #11 merges, that alias exits 0 as a silent no-op (pnpm matches no project); all four commands work once both branches are in.
+
+## Fix — one database path for API and scripts + Node version parity (`task/fix-db-and-node`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/fix-db-and-node` cut from `task/fix-env-and-scripts` @ `15960ff` (stacked: main → #10 → fix-env → this), per the reviewer's "stacked, all now" decision.
+
+**1. `resolveDatabasePath(env)` — one absolute path for every opener (`packages/persistence/src/db-path.ts`, exported from the `@yieldrail/persistence` barrel).**
+- Repo root is module-relative (`new URL('../../../', import.meta.url)`), the same pattern as `apps/api/src/env.ts` — never `process.cwd()`. The API runs with cwd `apps/api/` and scripts with cwd `scripts/`, so the old cwd-relative `./yieldrail.sqlite` gave each opener a different file (the 13a seed would have written one file while the API read another — the demo would show zeros).
+- Semantics: `:memory:` passes through (SQLite sentinel, not a path); an absolute `DATABASE_PATH` passes through; a relative one resolves against the repo root; unset/blank defaults to `<repo-root>/yieldrail.sqlite`.
+- The API container now calls it: `options.databasePath ?? resolveDatabasePath(env)` — the explicit `:memory:` option path used by the test harness is untouched. No script opens the DB directly today (`fund-accounts`/`issue-assets` use `state.json` + Horizon); the 13a seed goes through this same container, so it inherits the fix automatically.
+- Test (`db-path.test.ts`): from cwd `apps/api/` and cwd `scripts/` the resolver returns the identical absolute path; a nested cwd cannot move the default or a relative path; absolute paths and `:memory:` pass through.
+
+**2. Stray DB migrated.** `apps/api/yieldrail.sqlite` → `<repo-root>/yieldrail.sqlite` (follows the new default; gitignored either way). `.gitignore` gains `*.sqlite-wal` / `*.sqlite-shm` so WAL sidecars never reappear as untracked files. README + `docs/demo-script.md` fresh-DB commands now say `rm -f yieldrail.sqlite*`, and the README's "default is apps/api/…" explanation was corrected to the repo-root rule; `.env.example` documents that relative paths resolve against the repo root.
+
+**3. Node version parity.** `.nvmrc` = `24` (local major, running 24.20.0); CI changes `node-version: 20` → `node-version-file: .nvmrc`, so local and CI cannot drift again. `engines: >=20` stays as the floor. Per instructions the `@stellar/stellar-sdk@15.1.0` pin was **not** touched — its "last version supporting Node 20" rationale is now moot and should be revisited separately.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **40 files / 200 tests pass** (stacked base 39/194; +1 file, +3 tests).
+- Crown jewels untouched; money stays bigint; every new file well under 250 lines (`db-path.ts` 33, `db-path.test.ts` 71).
+- The migrated root DB is gitignored and nothing from the local environment is committed.
+
+## Seed the demo loop end to end (`task/13a-seed-demo`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/13a-seed-demo` cut from `task/fix-db-and-node` @ `3c1124a` (stacked: main → #10 → fix-env → fix-db → this), per the reviewer's "stacked, all now" decision.
+
+**1. NAV_TIME_SCALE (13a part 1) — already on the stack via PR #10; nothing to change.** Verified: `nav-config.ts` parses `NAV_TIME_SCALE` (`/^\d{1,12}$/`, ≥1n else `VALIDATION`), `accrual-nav.adapter.ts` takes `timeScale?: bigint` (default 1n, `RangeError` below 1n) with `annualRateBps * elapsedMs * timeScale / (BPS_PER_UNIT * MS_PER_YEAR)`, and the required tests assert scale 86400 grows a 10 s position past 1 USDC (exact `10_013_698n`) while scale 1 does not move. This commit adds only parts 2–3.
+
+**2. `pnpm seed:demo` — an HTTP client of the running API, not an in-process container.** Files: `scripts/seed-steps.ts` (`runSeed` use-case, 244 lines), `scripts/seed-demo.ts` (CLI entry: env load, deps wiring, argv guard, 52 lines), `scripts/seed-chain.ts` (`SeedChain` port + real Horizon impl), `scripts/seed-api.ts` (`SeedApi` fetch impl + `expectOk`/`describeBody`), `scripts/seed-fakes.ts` + `scripts/seed-demo.test.ts`.
+- **Correction to the `task/fix-db-and-node` entry above:** the seed does *not* run inside the API container — it imports only `@yieldrail/stellar` + `@yieldrail/core` and talks to `pnpm dev:api` over HTTP. That respects "cross-module imports only via the public barrel" (scripts must not reach into `apps/api`) and keeps the API as the only composition root. The DB-path fix still matters: the API opens the resolved root-level DB, and the seed never opens SQLite at all — so both see one database by construction.
+- Run order consequence: the API must be up first; the seed fails fast with `start it with "pnpm dev:api"` (connection) or an `/health` error (unhealthy) before any chain write.
+- Every step is idempotent: `ensureFunded` skips funded accounts; `changeTrust` returns `null` when the line exists; `allowTrust` runs only when our issuer gates the asset and the line is unauthorized; mock USDC tops up **only to 1000** (memo `demo-investor:<stroops>` — the memo now encodes the amount because a fixed memo made `submitPayment` silently no-op the refill after the demo spent USDC; found and fixed in live runs); onboarding replays stored eligibility; the sweep rule upserts on `(investorId, productId)`; the subscribe carries a fixed `Idempotency-Key` so a second run returns the settled order.
+- Mock vs external USDC: `USDC_ISSUER` unset/ours → mock mode (mint + `allowTrust`, issuer flags apply); any other value (Circle) → external mode: never mint, never `allowTrust`, and **stop with faucet instructions** if the balance is 0, or if `balance < subscribe + 100 keep-idle` (≥ 600 USDC needed). No hardcoded Circle address; `USDC_ISSUER` is read from env with an empty default, as before.
+- Sweep rule is registered **disabled** (keep-idle 100 USDC): no cron tick can race the subscribe, and the dashboard toggle becomes the live demo step (pairs with the disable-before-redeem note below).
+- Amounts: mock target 1000 USDC, one subscribe of 500 USDC (`SEED_SUBSCRIBE_USDC` overrides), keep-idle 100. The script logs a step-by-step JSON line per action (every tx hash, balances, the final position) with a `correlationId`.
+- `scripts/package.json` gains `seed:demo` + a **workspace-only** dependency `@yieldrail/core: workspace:*` (needed for `parseUnits`/`formatUnits`/`stroops`; pnpm strict isolation would not resolve it otherwise). No external dependency or language added.
+
+**3. Docs.** `docs/demo-script.md` rewritten: exact run order (fresh DB → fund → issue → `dev:api` → `seed:demo` → `dev:web`), `NAV_TIME_SCALE=86400` + `SWEEP_CRON=*/10 * * * * *` as the demo values (1 real second ≈ 1 simulated day; a toggle shows a sweep within ~10 s — node-cron 4.6 accepts 6-field expressions), idempotence notes, the Circle ≥ 600 USDC note, and the pitch step: **disable the sweep rule before demonstrating redeem**, otherwise the next tick re-sweeps the returned USDC (post-redeem cooldown backlog). `README.md` gains `pnpm seed:demo` as step 5; `.env.example` documents `SEED_SUBSCRIBE_USDC` and the seconds-form `SWEEP_CRON`.
+
+Tests (`scripts/seed-demo.test.ts`, no new test deps): happy path asserts the exact chain action sequence, all three API request bodies + the idempotency key, the step order and the tx hashes in the log; second run asserts **zero repeated chain writes** and one rule/one order; external USDC fails at zero with the faucet URL and makes no API write; external with 700 USDC proceeds without minting; shortfall (`SEED_SUBSCRIBE_USDC=2000`) fails before any API write; unreachable API names `pnpm dev:api`.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **41 files / 206 tests pass** (stacked base 40/200; +1 file, +6 tests).
+- Live against testnet + the running API: run 1 funds/trustlines/mints/orders (all hashes printed, order SETTLED); run 2 reuses everything (no new hashes, replayed order) and honestly refills the 500 USDC the subscribe spent with a **new** payment; run 3 reaches steady state (`usdc.already-funded balance 1000`, zero chain writes); after the ≤250-line refactor a final run reproduced steady state; API-down runs fail fast with the `pnpm dev:api` hint and exit 1.
+- Every file ≤250 lines (largest `seed-steps.ts` 244); money stays bigint (`Stroops` brand enforced by the compiler); crown jewels untouched.
+- `migrations/0007_ledger_guards.sql` is uncommitted work from another session — deliberately excluded from this commit.
+
+## Real-USDC readiness + signed webhook event bus (`task/real-usdc-webhooks`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/real-usdc-webhooks` cut from `task/13a-seed-demo` @ `e45f70c` (stacked: main → #10 → fix-env → fix-db → 13a → this).
+
+**1. Part A — seed readiness for external (Circle) USDC.**
+- The issuer is the fund's USDC custody (`subscribe.saga.ts` collects investor USDC **to `issuerAddress`**, redeem pays out of it). When `USDC_ISSUER` is not our own issuer (Circle, or the distributor mock) the issuer is a plain holder, so the seed now also creates **its USDC trustline** (`trustline.usdc.issuer`) before any balance check — the faucet needs the line to exist, and one faucet round can then fund both accounts. In mock-via-issuer mode no line is created: the issuer holds its own issued asset implicitly (proven by the live settle in 13a).
+- Never `allowTrust` for the issuer's line: only the real issuer can authorize, and Circle does not gate holders — the seed only ever authorizes the investor line when *our* issuer gates USDC.
+- External mode now hard-fails when the **issuer** holds 0 USDC with a faucet instruction naming the custody role; the investor checks (0 → faucet error, `< 600` → shortfall error) are unchanged. `USDC_ISSUER` stays env-only with an empty default — verified no address is hardcoded anywhere in `*.ts`.
+- `docs/stellar-setup.md` §3 rewritten for the seed flow: fund **both** investor and issuer, recommended order (run seed → it stops with instructions → faucet → re-run), Laboratory kept as fallback. `docs/demo-script.md` Circle note updated to match.
+- To stay under the 250-line cap, seed config resolution (`resolveSeedConfig`: assets, mock/external detection, amounts) moved to `scripts/seed-config.ts`; `seed-steps.ts` is the use-case only (245 lines).
+
+**2. Part B — `WebhookEventBus implements EventBusPort` (`apps/api/src/webhook-event-bus.ts`).**
+- Signs each event: `x-yieldrail-signature: sha256=<hex>` = HMAC-SHA256 over `${timestamp}.${body}` with `x-yieldrail-timestamp` (unix seconds) so receivers can reject stale replays; body is the JSON `DomainEvent`.
+- **Fire-and-forget**: `publish()` resolves immediately and never rejects — delivery runs detached (`inflight` set + `drain()` hook for tests/shutdown), so a dead endpoint cannot block or fail a use-case. Retries on any non-2xx/network error with exponential backoff (250 ms, 500 ms), max 3 attempts, then one `webhook.dead-letter` structured log (event type, attempts, last failure, URL — never the secret or the payload).
+- Config: `WEBHOOK_URL` + `WEBHOOK_SECRET` (both in `.env.example`, which already shipped the secret); URL unset → in-memory bus as before; URL set but blank secret → warning log + in-memory fallback (an unsigned webhook is worthless to the receiver). The container change is exactly one line (`createConfiguredEventBus(env)`), keeping `container.ts` at its 250-line cap.
+- No new dependency: Node's built-in `node:crypto` HMAC + global `fetch`.
+
+Tests: `apps/api/src/__tests__/webhook-event-bus.test.ts` (5) — signature recomputed independently from the captured request (catches any signed-string drift); 500→500→200 retries with exact backoff `[250, 500]`; give-up after 3 attempts with the dead-letter record (asserts no secret/payload leakage); `publish` resolves while the endpoint is down and the failure only reaches the log; `createConfiguredEventBus` wiring (both-set → webhook, otherwise in-memory, warning on URL-without-secret). `seed-demo.test.ts` +1: external mode creates the issuer trustline and fails cleanly (no API writes) when the issuer custody is unfunded; the funded case pins the issuer line + balance log.
+
+Verification:
+- `pnpm typecheck`: all 8 workspace projects green; safety flags ON.
+- `pnpm test`: **42 files / 212 tests pass** (stacked base 41/206; +1 file, +6 tests).
+- **Live signed delivery**: API booted with `WEBHOOK_URL`/`WEBHOOK_SECRET` exported; two real `order.settled` events (fresh testnet subscribes) arrived at a local receiver that recomputed the HMAC — both `valid: true` with correct 10-digit timestamps.
+- **Live dead-letter**: receiver stopped, third subscribe still settled (`SETTLED`, HTTP 200) and the API logged `webhook.dead-letter` with `attempts:3` ~1 s later; health stayed `{"ok":true}`. The receiver's 401-on-bad-signature branch and unit tests cover tamper rejection.
+- Line caps respected (`seed-steps.ts` 245, `container.ts` 250, `webhook-event-bus.ts` 135); crown jewels untouched; `.env` never modified (webhook vars shell-exported for the smoke only); `migrations/0007_ledger_guards.sql` still excluded (other session's work); local smoke DB state is gitignored and reset by the documented `rm -f yieldrail.sqlite*` run-order step.

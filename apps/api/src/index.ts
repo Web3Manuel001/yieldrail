@@ -1,6 +1,20 @@
 import { buildApp } from './app';
 import { createContainer } from './container';
+import { loadRootEnv } from './env';
 import { startSweepJob } from './jobs/sweep.job';
+
+// Repo-root .env first: everything below (PORT, container config) reads it.
+const env = loadRootEnv();
+if (!env.ok) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      message: env.error.message,
+      code: env.error.code,
+    }),
+  );
+  process.exit(1);
+}
 
 const port = Number.parseInt(process.env.PORT ?? '3000', 10);
 const container = createContainer();
