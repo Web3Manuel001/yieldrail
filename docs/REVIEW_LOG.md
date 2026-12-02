@@ -466,3 +466,24 @@ Verification:
 - Live against testnet + the running API: run 1 funds/trustlines/mints/orders (all hashes printed, order SETTLED); run 2 reuses everything (no new hashes, replayed order) and honestly refills the 500 USDC the subscribe spent with a **new** payment; run 3 reaches steady state (`usdc.already-funded balance 1000`, zero chain writes); after the ≤250-line refactor a final run reproduced steady state; API-down runs fail fast with the `pnpm dev:api` hint and exit 1.
 - Every file ≤250 lines (largest `seed-steps.ts` 244); money stays bigint (`Stroops` brand enforced by the compiler); crown jewels untouched.
 - `migrations/0007_ledger_guards.sql` is uncommitted work from another session — deliberately excluded from this commit.
+
+## Positioning docs: README + ROADMAP (`task/readme-roadmap`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/readme-roadmap` cut from `main` @ `42c7435` (post-#11 squash + the AGENTS positioning commit).
+
+**What happened:** the paste-and-run heredoc for the two documents collapsed — the first `EOF` arrived glued to the preceding text, so the entire block (README **and** the literal `cat > docs/ROADMAP.md` line **and** the whole roadmap) was written into `README.md` as one mangled blob with most newlines stripped, and `docs/ROADMAP.md` was never created. Both files were reconstructed as proper markdown (headings, tables, code fences restored) with **no content changes** — spot-checked section by section against the original text.
+
+**One functional fix:** the quickstart ran `pnpm seed:demo` **before** `pnpm dev:api`. The seed is an HTTP client of the API and fails fast without it (see the 13a entry above), so `dev:api` now precedes `seed:demo`; every command comment is preserved. `docs/demo-script.md` already documents the same order.
+
+**Honesty checks (rule 13):**
+- All 9 API rows verified against `apps/api/src/routes/` — every path exists exactly as written.
+- "Cross-provider reconciliation 🚧" is fair: `ReconciliationScreen` + `fetchReconciliation` are wired (stub returns `available: false`, backed by the planned `GET /v1/reconcile`).
+- "Statements 🚧" is the author's editorial — no reporting code exists yet; ROADMAP correctly places it in Week 2.
+- `contracts/sweep-registry` is a `.gitkeep` → ⬜ correct; `services/` does not exist → marked "(planned)".
+- README's "HMAC-signed outbound webhooks ✅" requires `task/real-usdc-webhooks` to merge first (see merge order below).
+
+Verification: no code or ports touched (port diffs: none); `pnpm typecheck` 8/8; `pnpm test` **41 files / 206 tests green** (this branch = post-#11 `main`; `task/real-usdc-webhooks` carries the +6 webhook/part-A tests on top, 42/212); crown jewels untouched; `migrations/0007_ledger_guards.sql` still excluded (other session's work).
+
+Merge order note for the reviewer: `task/real-usdc-webhooks` (pushed @ `7978df7`, delta = webhook bus + seed part A) should land **before** this docs branch so the README's webhook ✅ is true on `main` at the moment of merge. Its base is the pre-squash chain, so expect a trivial or clean squash-merge against post-#11 `main` (the shared 13a content is identical on both sides).
