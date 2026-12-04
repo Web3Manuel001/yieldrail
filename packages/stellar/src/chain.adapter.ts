@@ -4,6 +4,7 @@ import {
   ok,
   type ChainPayment,
   type ChainPort,
+  type MemoExpectation,
   type Result,
   type Stroops,
   type TxStatus,
@@ -137,8 +138,9 @@ export class StellarChainAdapter implements ChainPort {
   async findPaymentByMemo(
     from: string,
     memo: string,
+    expect?: MemoExpectation,
   ): Promise<Result<string | null, AppError>> {
-    return findSuccessfulPaymentByMemo(this.config.gateway, from, memo);
+    return findSuccessfulPaymentByMemo(this.config.gateway, from, memo, expect);
   }
 
   streamPayments(_handler: (payment: ChainPayment) => void): { stop(): void } {

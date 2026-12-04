@@ -9,6 +9,17 @@ export interface ChainPayment {
 /** Status of a submitted transaction, for crash-safe saga resume. */
 export type TxStatus = 'success' | 'failed' | 'pending' | 'not_found';
 
+/**
+ * Optional counterparty/asset/amount expectations for a memo scan. When
+ * supplied, a transaction is only a match if its operation satisfies every
+ * expectation; otherwise the scan fails closed as CHAIN.
+ */
+export interface MemoExpectation {
+  readonly counterparty: string;
+  readonly asset: string;
+  readonly amount: Stroops;
+}
+
 export interface ChainPort {
   authorizeTrustline(investor: string, asset: string): Promise<Result<string, AppError>>;
   /**
@@ -29,6 +40,10 @@ export interface ChainPort {
    * Read-only scan for a successful transaction submitted by `from` carrying
    * `memo`. Returns its hash, or null when no match exists. Never submits.
    */
-  findPaymentByMemo(from: string, memo: string): Promise<Result<string | null, AppError>>;
+  findPaymentByMemo(
+    from: string,
+    memo: string,
+    expect?: MemoExpectation,
+  ): Promise<Result<string | null, AppError>>;
   streamPayments(handler: (p: ChainPayment) => void): { stop(): void };
 }

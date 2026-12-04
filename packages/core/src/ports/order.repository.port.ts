@@ -42,12 +42,15 @@ export interface OrderRepositoryPort {
 
   /**
    * Advance the order through the state machine, optionally recording hashes.
-   * Repeating the current status patches hashes without a transition.
+   * Repeating the current status patches hashes without a transition. When
+   * `expectedStatus` is provided, only the runner holding that status may
+   * update the order; a concurrent advance returns CONFLICT.
    */
   updateStatus(
     id: string,
     status: OrderStatus,
     patch?: UpdateOrderStatusPatch,
+    expectedStatus?: OrderStatus,
   ): Result<Order, AppError>;
 
   findById(id: string): Result<Order | null, AppError>;

@@ -466,3 +466,87 @@ Verification:
 - Live against testnet + the running API: run 1 funds/trustlines/mints/orders (all hashes printed, order SETTLED); run 2 reuses everything (no new hashes, replayed order) and honestly refills the 500 USDC the subscribe spent with a **new** payment; run 3 reaches steady state (`usdc.already-funded balance 1000`, zero chain writes); after the ≤250-line refactor a final run reproduced steady state; API-down runs fail fast with the `pnpm dev:api` hint and exit 1.
 - Every file ≤250 lines (largest `seed-steps.ts` 244); money stays bigint (`Stroops` brand enforced by the compiler); crown jewels untouched.
 - `migrations/0007_ledger_guards.sql` is uncommitted work from another session — deliberately excluded from this commit.
+
+## Phase 0 — money-safety hardening A–F (`task/phase0-money-safety`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Branch: `task/phase0-money-safety` (cut from `main` @ `42c7435`, on top of the AGENTS.md positioning commit `acbf3a9`). ONE commit. TESTNET ONLY — no mainnet keys, no real funds.
+
+**A — never compensate on an unknown outcome.** New `packages/core/src/application/leg-outcome.ts`: `resolveLegErrorOutcome()` classifies any submit/clawback error as `found | pre-submit | confirmed-failed | unknown` — the memo scan runs first (with the E expectation), a `VALIDATION` error is pre-submit, and a `CHAIN` error only reaches a verdict through the recorded leg hash via `getTransactionStatus` (`failed` → confirmed-failed, `success` → found, `pending`/`not_found` → unknown); no recorded hash → unknown. Wired into collect/mint/refund (subscribe) and burn/payout/returnUstbl (redeem), including both compensation functions. `unknown` returns `CONFLICT`/409 and leaves the order exactly where it was — no refund, no SUSPENSE, no status change; `pre-submit` may fail/compensate; `confirmed-failed` compensates. The refund/return guards (`priorRefund`, `returnedOnChain`) pass expectations too.
+
+**B — compare-and-set.** `OrderRepositoryPort.updateStatus(id, status, patch?, expectedStatus?)`; the repository binds `expectedStatus ?? current.status` into `UPDATE orders … WHERE id = ? AND status = ?`, and `changes === 0` throws `CONFLICT` ("advanced by another runner"). Every saga step passes `order.status`. The default (no `expectedStatus`) keeps the old fresh-read behaviour, so the same-status hash-patch path still works.
+
+**C — idempotency compares request inputs.** `sameReservation` (moved to `packages/persistence/src/order.repository.match.ts`) compares kind, investor, product, and the amount the caller asked for — `sharesMinor` for redeem, `usdcAmountMinor` for subscribe — never a NAV-derived value.
+
+**D — terminal replay returns the original order.** Both use-cases now return `ok({ order })` for any `isTerminalStatus(order.status)` (200 with the stored order) instead of 409; mid-flight guards still 409.
+
+**E — a memo match also verifies destination and amount.** `ChainPort.findPaymentByMemo(from, memo, expect?)` takes a `MemoExpectation { counterparty, asset, amount }`; the Stellar matcher fetches the matched transaction's operations through the new `HorizonGateway.getTransactionOperations?(hash)` and requires a payment that delivers to `counterparty` or a clawback that takes from them, with the exact asset code and `parseUnits(amount) === expected`. Operations unreadable → fail closed as `CHAIN`. The old `from === issuer ? clawback : payment` kind inference is gone (it misclassified issuer-sourced payments).
+
+**F — ledger guards.** `migrations/0007_ledger_guards.sql` applied verbatim (T10 append-to-posted rejected, T11 asset-mismatched line rejected; both green). It is now **included in this commit** — the previous entry excluded it as another session's untracked file, but these tests read it from `migrations/`, so a fresh clone would fail without it. `migrate.ts` picks it up automatically (sorted, after 0001).
+
+### Port diffs (additive only — `chain.port.ts` is a crown jewel, so this needs your sign-off)
+
+```diff
+--- packages/core/src/ports/chain.port.ts
++export interface MemoExpectation {
++  readonly counterparty: string;
++  readonly asset: string;
++  readonly amount: Stroops;
++}
+   findPaymentByMemo(from: string, memo: string): Promise<Result<string | null, AppError>>;
++  findPaymentByMemo(from: string, memo: string, expect?: MemoExpectation):
++    Promise<Result<string | null, AppError>>;
+```
+
+```diff
+--- packages/core/src/ports/order.repository.port.ts
+   updateStatus(
+     id: string,
+     status: OrderStatus,
+     patch?: UpdateOrderStatusPatch,
++    expectedStatus?: OrderStatus,
+   ): Result<Order, AppError>;
+```
+
+```diff
+--- packages/stellar/src/gateway.ts (adapter-side surface, not a core port)
++export interface HorizonTransactionRecord { …, operations?: readonly HorizonOperationRecord[] }
++export interface HorizonOperationRecord { type?, from?, destination?, asset_type?, asset_code?, asset_issuer?, amount? }
++getTransactionOperations?(hash: string): Promise<readonly HorizonOperationRecord[]>
+```
+
+Existing signatures/semantics unchanged; no parallel port interfaces; nothing in `money.ts`, `0001_ledger.sql`, `result.ts`, or `errors.ts` was touched.
+
+### Structure (250-line cap)
+
+Pure code motion to get production files back under the cap after the A–F additions: `subscribe.saga.ts` 306→120 with new `subscribe.saga.legs.ts` (collect+mint, 189), `redeem.saga.ts` 312→165 with new `redeem.saga.legs.ts` (burn+payout, 150), `order.repository.ts` 254→237 with new `order.repository.match.ts` (20), `harness.ts` 271→223 with new `harness.chain.ts` (61). Asset codes `USDC`/`USTBL` now live once in `subscribe.saga.leg.ts`. Other new files: `leg-outcome.ts` 51, `leg-outcome.test.ts` 107, `subscribe.saga.test.ts` 110. Every production file is ≤250 lines.
+Three `*.test.ts` files are over 250 (`order.integration` 528, `redeem.integration` 424, `order.repository.test` 260) — main already shipped `order.integration` at 318, so I read the cap as applying to source modules; say the word and I will split them.
+
+### Mutation checks (each mutation applied → targeted run → reverted; tree re-verified green afterwards)
+
+| Mutation | Failing tests (must-fail evidence) |
+|---|---|
+| A1 `unknown` → `pre-submit` (compensate on unknown) | leaves a PENDING collect resumable when the submit times out after acceptance; leaves the order resumable when a mint timeout has an unknown outcome; leaves the order resumable when the refund outcome is unknown; leaves the redemption resumable when the payout outcome is unknown; returns unknown for a CHAIN error without a recorded hash |
+| A2 `confirmed-failed` → `unknown` (never compensate) | compensates with a refund when the mint is confirmed failed; fails the redemption when the clawback is confirmed failed; returns USTBL and marks REFUNDED when the payout is confirmed failed; returns confirmed-failed only when the recorded transaction failed |
+| B1 repository ignores `expectedStatus` | only allows the runner holding the expected status to advance |
+| B2 saga stops passing `expectedStatus` | returns CONFLICT without advancing when another runner changed the order |
+| C redeem compares NAV-derived `usdcAmountMinor` | rejects an idempotency key reused for different redeem share amounts |
+| D subscribe terminal replay back to 409 | returns the original order on a FAILED terminal replay instead of 409 |
+| D2 redeem terminal replay back to 409 | finalizes REFUNDED when a return already landed instead of paying out |
+| E operation verification skipped | does not reuse a collect memo whose amount is wrong; does not reuse a collect memo whose destination is wrong |
+| F `0007` guards not applied | T10 append to posted entry rejected; T11 asset-mismatched line rejected |
+
+### Tests fixed or added while verifying
+
+- `timeoutAfterAccept` now records the accepted transaction **without a result** (pending): a timeout means the outcome is not observable, so only a confirmed-successful transaction is trusted as `found`. The three timeout tests assert 409 + unchanged status + no refund + no extra submission. The collect-timeout test's index was 6, which is unreachable (the flow only submits 3), so it was passing as an untested happy path — it now fires on the collect and asserts PENDING/resumable.
+- The two "already landed" guard tests were restored to their real expectations (409 **and** REFUNDED with the landed hash), and the redeem one now replays to prove D: second request → 200 with the stored REFUNDED order.
+- `compensates with a refund when the mint is confirmed failed` never reached its `failSubmit` index (the seeded collect makes the mint retry submission #2, not #3), so it was green as a happy path: fixed to index 2 with 502/REFUNDED/`tx-3`/3-submission assertions. Added the two redeem confirmed-failure tests (clawback → FAILED with no compensation; payout → USTBL return → REFUNDED), because the rewritten unknown-outcome test had left that path uncovered.
+- Strengthened the repository CAS test: the stale attempt now uses a *legal* transition (`MINTING` with a stale expectation) and a duplicate same-transition runner, because the original `SETTLED` jump was already rejected by the state machine and would not have caught a dropped compare-and-set.
+- `ledger-invariants` T8 bound its amount as the SQL literal `10n`, which SQLite rejects as a syntax error — it passed without ever touching `ux_line_idem`. Bound as a parameter instead, so it now proves the duplicate-line guard (pre-existing bug, same file, one line).
+
+### Verification
+
+- `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
+- `pnpm test`: **43 files / 226 tests pass** (main baseline 41/206 → +2 files, +20 tests).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced (triggers green).

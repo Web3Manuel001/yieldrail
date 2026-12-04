@@ -81,6 +81,11 @@ export async function clawback(
       gateway,
       input.issuer,
       memo,
+      {
+        counterparty: input.from,
+        asset: input.assetCode,
+        amount: input.amount,
+      },
     );
     if (!existing.ok) return existing;
     if (existing.value !== null) {

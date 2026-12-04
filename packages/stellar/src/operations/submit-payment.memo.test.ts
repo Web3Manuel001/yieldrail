@@ -3,13 +3,14 @@ import { parseUnits } from '@yieldrail/core';
 import { describe, expect, it } from 'vitest';
 
 import { TESTNET_NETWORK_PASSPHRASE } from '../client';
-import type { HorizonGateway, HorizonTransactionRecord } from '../gateway';
+import type { HorizonGateway, HorizonOperationRecord, HorizonTransactionRecord } from '../gateway';
 import { memoValueForHorizon } from './memo';
 import { submitPayment, type SubmitPaymentInput } from './submit-payment';
 
 interface Recorded extends HorizonTransactionRecord {
   readonly successful: boolean;
   readonly source_account: string;
+  readonly operations: HorizonOperationRecord[];
 }
 
 function memoFields(transaction: Transaction): {
@@ -35,16 +36,40 @@ function createGateway() {
     submitTransaction: async (transaction) => {
       submitted.push(transaction);
       const hash = `hash-${submitted.length}`;
+      const operation = transaction.operations[0] as
+        | {
+            type?: string;
+            destination?: string;
+            amount?: string;
+            asset: { code: string; issuer: string };
+          }
+        | undefined;
+      const operations: HorizonOperationRecord[] =
+        operation === undefined ||
+        operation.type !== 'payment' ||
+        operation.destination === undefined ||
+        operation.amount === undefined
+          ? []
+          : [{
+              type: 'payment',
+              destination: operation.destination,
+              asset_code: operation.asset.code,
+              asset_issuer: operation.asset.issuer,
+              amount: operation.amount,
+            }];
       records.push({
         hash,
         successful: true,
         source_account: transaction.source,
+        operations,
         ...memoFields(transaction),
       });
       return { hash };
     },
     getAccountTransactions: async (account) =>
       records.filter((record) => record.source_account === account),
+    getTransactionOperations: async (hash) =>
+      records.find((record) => record.hash === hash)?.operations ?? [],
   };
 
   return { gateway, submitted, records };
@@ -144,6 +169,7 @@ describe('submitPayment memo idempotency', () => {
       hash: 'failed-hash',
       successful: false,
       source_account: investor.publicKey(),
+      operations: [],
       ...memoValueForHorizon(memo),
     });
 

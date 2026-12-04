@@ -5,70 +5,8 @@ import { err, ok, type Result } from '../shared/result';
 import type { OrderSettledPayload } from './order.events';
 import { publishFailure } from './order.events';
 import type { RedeemOrderDeps, RedeemOrderResult } from './redeem.order';
-import { fail, returnUstbl } from './redeem.saga.compensation';
-import { legMemo, recordedLeg } from './subscribe.saga.leg';
-
-const USDC = 'USDC';
-const USTBL = 'USTBL';
-
-async function burn(
-  deps: RedeemOrderDeps,
-  order: Order,
-  wallet: string,
-  resuming: boolean,
-): Promise<Result<Order, AppError>> {
-  // On a fresh order the ledger position must cover the shares. On resume the
-  // clawback may already have landed with a lost hash, so the memo scan has to
-  // win over a position check the ledger has not caught up with yet.
-  if (!resuming) {
-    const position = deps.ledger.getPosition(order.investorId, USTBL);
-    if (!position.ok) return position;
-    if (position.value < order.sharesMinor) {
-      return fail(
-        deps,
-        order,
-        new AppError('INSUFFICIENT_FUNDS', 'Investor holds insufficient USTBL'),
-      );
-    }
-  }
-
-  const clawed = await deps.chain.clawback(
-    wallet,
-    USTBL,
-    order.sharesMinor,
-    legMemo(order.id, 'burn'),
-  );
-  if (!clawed.ok) return fail(deps, order, clawed.error);
-
-  return deps.orders.updateStatus(order.id, 'BURNING', {
-    burnTxHash: clawed.value,
-  });
-}
-
-async function payout(
-  deps: RedeemOrderDeps,
-  order: Order,
-  wallet: string,
-): Promise<Result<Order, AppError>> {
-  if (order.burnTxHash === null) {
-    return err(
-      new AppError('CONFLICT', 'Order is BURNING without a burn hash'),
-    );
-  }
-
-  const paid = await deps.chain.submitPayment(
-    deps.issuerAddress,
-    wallet,
-    USDC,
-    order.usdcAmountMinor,
-    legMemo(order.id, 'payout'),
-  );
-  if (!paid.ok) return returnUstbl(deps, order, wallet, paid.error);
-
-  return deps.orders.updateStatus(order.id, 'PAYING', {
-    payoutTxHash: paid.value,
-  });
-}
+import { burn, payout } from './redeem.saga.legs';
+import { legMemo, recordedLeg, USTBL } from './subscribe.saga.leg';
 
 async function settle(
   deps: RedeemOrderDeps,
@@ -95,7 +33,7 @@ async function settle(
   });
   if (!posted.ok) return posted;
 
-  const settled = deps.orders.updateStatus(order.id, 'SETTLED');
+  const settled = deps.orders.updateStatus(order.id, 'SETTLED', {}, order.status);
   if (!settled.ok) return settled;
 
   const event: DomainEvent<'order.settled', OrderSettledPayload> = {
@@ -135,17 +73,23 @@ async function settle(
 async function returnedOnChain(
   deps: RedeemOrderDeps,
   order: Order,
+  wallet: string,
 ): Promise<Result<Order | null, AppError>> {
   const found = await deps.chain.findPaymentByMemo(
     deps.issuerAddress,
     legMemo(order.id, 'return'),
+    {
+      counterparty: wallet,
+      asset: USTBL,
+      amount: order.sharesMinor,
+    },
   );
   if (!found.ok) return found;
   if (found.value === null) return ok(null);
 
   const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
     refundTxHash: found.value,
-  });
+  }, order.status);
   if (!updated.ok) return updated;
 
   const cause = new AppError(
@@ -166,7 +110,7 @@ export async function runRedeemSaga(
   let current = order;
 
   if (current.status === 'BURNING' || current.status === 'PAYING') {
-    const guard = await returnedOnChain(deps, current);
+    const guard = await returnedOnChain(deps, current, wallet);
     if (!guard.ok) return guard;
     if (guard.value !== null) {
       return err(

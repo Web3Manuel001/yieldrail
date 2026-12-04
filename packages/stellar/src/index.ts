@@ -20,6 +20,7 @@ export type {
   AccountSnapshot,
   AccountTransactionsOptions,
   HorizonGateway,
+  HorizonOperationRecord,
   HorizonTransactionRecord,
   SubmittedTransaction,
 } from './gateway';

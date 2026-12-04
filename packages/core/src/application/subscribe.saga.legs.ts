@@ -1,0 +1,189 @@
+import type { Order } from '../orders/order';
+import { AppError } from '../shared/errors';
+import { err, type Result } from '../shared/result';
+import { resolveLegErrorOutcome } from './leg-outcome';
+import { publishFailure } from './order.events';
+import type { SubscribeOrderDeps } from './subscribe.order';
+import { fail, refund } from './subscribe.saga.compensation';
+import { legMemo, USDC, USTBL } from './subscribe.saga.leg';
+
+export async function collect(
+  deps: SubscribeOrderDeps,
+  order: Order,
+  wallet: string,
+  resuming: boolean,
+): Promise<Result<Order, AppError>> {
+  const balance = await deps.chain.getBalance(wallet, USDC);
+  if (!balance.ok) return balance;
+  const short = balance.value < order.usdcAmountMinor;
+  if (short && !resuming) {
+    return fail(
+      deps,
+      order,
+      new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC'),
+    );
+  }
+
+  // On a replay the balance may already reflect a collect whose hash was
+  // lost; submitPayment's memo scan decides whether to reuse it.
+  const paid = await deps.chain.submitPayment(
+    wallet,
+    deps.issuerAddress,
+    USDC,
+    order.usdcAmountMinor,
+    legMemo(order.id, 'collect'),
+  );
+  if (!paid.ok) {
+    if (short) {
+      return fail(
+        deps,
+        order,
+        new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC'),
+      );
+    }
+    const outcome = await resolveLegErrorOutcome(
+      {
+        chain: deps.chain,
+        source: wallet,
+        memo: legMemo(order.id, 'collect'),
+        expect: {
+          counterparty: deps.issuerAddress,
+          asset: USDC,
+          amount: order.usdcAmountMinor,
+        },
+        recordedTxHash: order.collectTxHash,
+      },
+      paid.error,
+    );
+    if (!outcome.ok) return outcome;
+    if (outcome.value === 'unknown') {
+      return err(
+        new AppError('CONFLICT', 'Collect outcome is unknown; order is resumable'),
+      );
+    }
+    if (outcome.value === 'confirmed-failed') {
+      return fail(deps, order, paid.error);
+    }
+    // The memo scan found the collect (or the submission is known pre-submit).
+    if (outcome.value === 'found') {
+      const found = await deps.chain.findPaymentByMemo(
+        wallet,
+        legMemo(order.id, 'collect'),
+        {
+          counterparty: deps.issuerAddress,
+          asset: USDC,
+          amount: order.usdcAmountMinor,
+        },
+      );
+      if (!found.ok) return found;
+      if (found.value !== null) {
+        return deps.orders.updateStatus(order.id, 'COLLECTING', {
+          collectTxHash: found.value,
+        }, order.status);
+      }
+      return err(
+        new AppError('CHAIN', 'Collect lookup changed unexpectedly', paid.error),
+      );
+    }
+    // VALIDATION is known to be pre-submit; fail without moving funds.
+    return fail(deps, order, paid.error);
+  }
+
+  return deps.orders.updateStatus(order.id, 'COLLECTING', {
+    collectTxHash: paid.value,
+  }, order.status);
+}
+
+export async function mint(
+  deps: SubscribeOrderDeps,
+  order: Order,
+  wallet: string,
+): Promise<Result<Order, AppError>> {
+  if (order.collectTxHash === null) {
+    return err(
+      new AppError('CONFLICT', 'Order is COLLECTING without a collect hash'),
+    );
+  }
+
+  // A prior refund means the USDC is already back with the investor. Minting
+  // now would pay them twice, so finalize the order as REFUNDED instead.
+  const priorRefund = await deps.chain.findPaymentByMemo(
+    deps.issuerAddress,
+    legMemo(order.id, 'refund'),
+    {
+      counterparty: wallet,
+      asset: USDC,
+      amount: order.usdcAmountMinor,
+    },
+  );
+  if (!priorRefund.ok) return priorRefund;
+  if (priorRefund.value !== null) {
+    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+      refundTxHash: priorRefund.value,
+    }, order.status);
+    if (!updated.ok) return updated;
+
+    const cause = new AppError(
+      'CONFLICT',
+      'Order was already refunded before minting',
+    );
+    await publishFailure(deps, updated.value, 'REFUNDED', cause);
+    return err(cause);
+  }
+
+  // An issuing account creates its own asset; it needs no trustline balance.
+  const minted = await deps.chain.submitPayment(
+    deps.issuerAddress,
+    wallet,
+    USTBL,
+    order.sharesMinor,
+    legMemo(order.id, 'mint'),
+  );
+  if (!minted.ok) {
+    const outcome = await resolveLegErrorOutcome(
+      {
+        chain: deps.chain,
+        source: deps.issuerAddress,
+        memo: legMemo(order.id, 'mint'),
+        expect: {
+          counterparty: wallet,
+          asset: USTBL,
+          amount: order.sharesMinor,
+        },
+        recordedTxHash: order.mintTxHash,
+      },
+      minted.error,
+    );
+    if (!outcome.ok) return outcome;
+    if (outcome.value === 'unknown') {
+      return err(
+        new AppError('CONFLICT', 'Mint outcome is unknown; order is resumable'),
+      );
+    }
+    if (outcome.value === 'found') {
+      const found = await deps.chain.findPaymentByMemo(
+        deps.issuerAddress,
+        legMemo(order.id, 'mint'),
+        {
+          counterparty: wallet,
+          asset: USTBL,
+          amount: order.sharesMinor,
+        },
+      );
+      if (!found.ok) return found;
+      if (found.value !== null) {
+        return deps.orders.updateStatus(order.id, 'MINTING', {
+          mintTxHash: found.value,
+        }, order.status);
+      }
+      return err(
+        new AppError('CHAIN', 'Mint lookup changed unexpectedly', minted.error),
+      );
+    }
+    return refund(deps, order, wallet, minted.error);
+  }
+
+  return deps.orders.updateStatus(order.id, 'MINTING', {
+    mintTxHash: minted.value,
+  }, order.status);
+}

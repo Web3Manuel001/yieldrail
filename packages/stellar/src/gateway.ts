@@ -18,6 +18,17 @@ export interface SubmittedTransaction {
   readonly hash: string;
 }
 
+/** Minimal Horizon operation record used for payment verification. */
+export interface HorizonOperationRecord {
+  readonly type?: string;
+  readonly from?: string;
+  readonly destination?: string;
+  readonly asset_type?: string;
+  readonly asset_code?: string;
+  readonly asset_issuer?: string;
+  readonly amount?: string;
+}
+
 /** Minimal Horizon transaction record used for status and memo lookups. */
 export interface HorizonTransactionRecord {
   readonly hash: string;
@@ -25,6 +36,7 @@ export interface HorizonTransactionRecord {
   readonly source_account?: string;
   readonly memo?: string;
   readonly memo_type?: string;
+  readonly operations?: readonly HorizonOperationRecord[];
 }
 
 export interface AccountTransactionsOptions {
@@ -46,4 +58,12 @@ export interface HorizonGateway {
     account: string,
     options?: AccountTransactionsOptions,
   ): Promise<readonly HorizonTransactionRecord[]>;
+  /**
+   * Read operations for one transaction. Optional so simple mocks remain
+   * valid; callers that require operation verification fail closed when this
+   * method is absent.
+   */
+  getTransactionOperations?(
+    hash: string,
+  ): Promise<readonly HorizonOperationRecord[]>;
 }

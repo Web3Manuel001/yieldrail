@@ -93,11 +93,143 @@ describe('redeem order API', () => {
     expect(h.submitted).toHaveLength(5);
   });
 
-  it('returns USTBL and marks REFUNDED when the payout fails', async () => {
+  it('leaves the redemption resumable when the payout outcome is unknown', async () => {
     const h = start({
-      failSubmit: (_transaction, index) => index === 5,
+      timeoutAfterAccept: (_transaction, index) => index === 5,
     });
     await subscribed(h);
+
+    const response = await postRedeem(h, 'idem-payout-timeout', '40');
+    expect(response.statusCode).toBe(409);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-payout-timeout',
+    );
+    if (!stored.ok) throw stored.error;
+    if (stored.value === null) throw new Error('redeem order was not reserved');
+
+    expect(stored.value.status).toBe('BURNING');
+    expect(stored.value.burnTxHash).toBe('tx-4');
+    expect(stored.value.payoutTxHash).toBeNull();
+    expect(stored.value.refundTxHash).toBeNull();
+    expect(h.submitted).toHaveLength(5);
+    expect(eventTypes(h)).toEqual([
+      'investor.kyc.approved',
+      'order.settled',
+    ]);
+  });
+
+  it('fails the redemption when the clawback is confirmed failed', async () => {
+    // Onboarding + subscribe = 3 submissions, so the clawback retry from
+    // BURNING is #4.
+    const h = start({ failSubmit: (_transaction, index) => index === 4 });
+    await subscribed(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-burn-fail', {
+      kind: 'redeem',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: SHARES,
+      sharesMinor: SHARES,
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+    const orderId = reserved.value.order.id;
+    const burning = h.container.orderRepository.updateStatus(
+      orderId,
+      'BURNING',
+      { burnTxHash: 'burn-tx' },
+    );
+    if (!burning.ok) throw burning.error;
+    h.seedTransaction({
+      hash: 'burn-tx',
+      source: h.issuer.publicKey,
+      memo: `${orderId}:burn`,
+      successful: false,
+      operation: {
+        type: 'clawback',
+        from: h.investor.publicKey,
+        asset_code: 'USTBL',
+        asset_issuer: h.issuer.publicKey,
+        amount: '40',
+      },
+    });
+
+    const response = await postRedeem(h, 'idem-burn-fail', '40');
+    expect(response.statusCode).toBe(502);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-burn-fail',
+    );
+    if (!stored.ok) throw stored.error;
+    // Confirmed failed clawback moved no value: fail, never compensate.
+    expect(stored.value?.status).toBe('FAILED');
+    expect(stored.value?.refundTxHash).toBeNull();
+    expect(stored.value?.payoutTxHash).toBeNull();
+    expect(h.submitted).toHaveLength(4);
+    expect(eventTypes(h)).toEqual([
+      'investor.kyc.approved',
+      'order.settled',
+      'order.failed',
+    ]);
+  });
+
+  it('returns USTBL and marks REFUNDED when the payout is confirmed failed', async () => {
+    // Onboarding + subscribe = 3 submissions, so the payout retry from
+    // PAYING is #4 and the USTBL return is #5.
+    const h = start({ failSubmit: (_transaction, index) => index === 4 });
+    await subscribed(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-payout-fail', {
+      kind: 'redeem',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: SHARES,
+      sharesMinor: SHARES,
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+    const orderId = reserved.value.order.id;
+    const burning = h.container.orderRepository.updateStatus(
+      orderId,
+      'BURNING',
+      { burnTxHash: 'burn-tx' },
+    );
+    if (!burning.ok) throw burning.error;
+    const paying = h.container.orderRepository.updateStatus(
+      orderId,
+      'PAYING',
+      { payoutTxHash: 'payout-tx' },
+    );
+    if (!paying.ok) throw paying.error;
+    h.seedTransaction({
+      hash: 'burn-tx',
+      source: h.issuer.publicKey,
+      memo: `${orderId}:burn`,
+      successful: true,
+      operation: {
+        type: 'clawback',
+        from: h.investor.publicKey,
+        asset_code: 'USTBL',
+        asset_issuer: h.issuer.publicKey,
+        amount: '40',
+      },
+    });
+    h.seedTransaction({
+      hash: 'payout-tx',
+      source: h.issuer.publicKey,
+      memo: `${orderId}:payout`,
+      successful: false,
+      operation: {
+        type: 'payment',
+        destination: h.investor.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '40',
+      },
+    });
 
     const response = await postRedeem(h, 'idem-payout-fail', '40');
     expect(response.statusCode).toBe(502);
@@ -106,22 +238,16 @@ describe('redeem order API', () => {
       'idem-payout-fail',
     );
     if (!stored.ok) throw stored.error;
-    if (stored.value === null) throw new Error('redeem order was not reserved');
-
-    expect(stored.value.status).toBe('REFUNDED');
-    expect(stored.value.burnTxHash).toBe('tx-4');
-    expect(stored.value.payoutTxHash).toBeNull();
-    expect(stored.value.refundTxHash).toBe('tx-6');
-    expect(h.submitted).toHaveLength(6);
+    expect(stored.value?.status).toBe('REFUNDED');
+    expect(stored.value?.burnTxHash).toBe('burn-tx');
+    expect(stored.value?.payoutTxHash).toBe('payout-tx');
+    expect(stored.value?.refundTxHash).toBe('tx-5');
+    expect(h.submitted).toHaveLength(5);
     expect(eventTypes(h)).toEqual([
       'investor.kyc.approved',
       'order.settled',
       'order.failed',
     ]);
-    expect(h.eventBus.events[2]?.payload).toMatchObject({
-      status: 'REFUNDED',
-      code: 'CHAIN',
-    });
   });
 
   it('marks FAILED with INSUFFICIENT_FUNDS when the investor holds too few shares', async () => {
@@ -165,6 +291,13 @@ describe('redeem order API', () => {
       source: h.issuer.publicKey,
       memo: `${orderId}:burn`,
       successful: true,
+      operation: {
+        type: 'clawback',
+        from: h.investor.publicKey,
+        asset_code: 'USTBL',
+        asset_issuer: h.issuer.publicKey,
+        amount: '40',
+      },
     });
 
     const response = await postRedeem(h, 'idem-burn-crash', '40');
@@ -207,6 +340,13 @@ describe('redeem order API', () => {
       source: h.issuer.publicKey,
       memo: `${orderId}:burn`,
       successful: true,
+      operation: {
+        type: 'clawback',
+        from: h.investor.publicKey,
+        asset_code: 'USTBL',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
 
     const response = await postRedeem(h, 'idem-burn-pending', '100');
@@ -249,6 +389,13 @@ describe('redeem order API', () => {
       source: h.issuer.publicKey,
       memo: `${orderId}:return`,
       successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.investor.publicKey,
+        asset_code: 'USTBL',
+        asset_issuer: h.issuer.publicKey,
+        amount: '40',
+      },
     });
 
     const response = await postRedeem(h, 'idem-return-guard', '40');
@@ -262,6 +409,16 @@ describe('redeem order API', () => {
     expect(stored.value?.refundTxHash).toBe('returned-tx');
     expect(stored.value?.payoutTxHash).toBeNull();
     // Onboarding and subscribe only: the payout never ran.
+    expect(h.submitted).toHaveLength(3);
+
+    // A terminal REFUNDED replay returns the original order instead of 409.
+    const replay = await postRedeem(h, 'idem-return-guard', '40');
+    expect(replay.statusCode).toBe(200);
+    expect(orderOf(replay)).toMatchObject({
+      id: orderId,
+      status: 'REFUNDED',
+      refundTxHash: 'returned-tx',
+    });
     expect(h.submitted).toHaveLength(3);
   });
 });

@@ -12,6 +12,7 @@ import {
   onboard,
   orderOf,
   postOrder,
+  postRedeem,
 } from './order.helpers';
 
 describe('subscribe order API', () => {
@@ -100,6 +101,13 @@ describe('subscribe order API', () => {
       hash: 'prior-collect',
       source: h.investor.publicKey,
       successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.issuer.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
 
     const usdcAmountMinor = parseUnits('100');
@@ -154,6 +162,13 @@ describe('subscribe order API', () => {
       source: h.investor.publicKey,
       memo: `${orderId}:collect`,
       successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.issuer.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
 
     const response = await postOrder(h, 'idem-crash');
@@ -167,6 +182,26 @@ describe('subscribe order API', () => {
     expect(h.submitted).toHaveLength(2);
   });
 
+  it('leaves a PENDING collect resumable when the submit times out after acceptance', async () => {
+    const h = start({ timeoutAfterAccept: (_transaction, index) => index === 2 });
+    await onboard(h);
+    fund(h);
+
+    const response = await postOrder(h, 'idem-collect-timeout');
+    expect(response.statusCode).toBe(409);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-collect-timeout',
+    );
+    if (!stored.ok) throw stored.error;
+    // The timeout left the outcome unknown, so nothing moved and no refund
+    // was attempted: the order stays exactly where it was.
+    expect(stored.value?.status).toBe('PENDING');
+    expect(stored.value?.collectTxHash).toBeNull();
+    expect(stored.value?.refundTxHash).toBeNull();
+    expect(h.submitted).toHaveLength(2);
+    expect(eventTypes(h)).toEqual(['investor.kyc.approved']);
+  });
   it('leaves a COLLECTING order resumable while its collect tx is pending', async () => {
     const h = start();
     await onboard(h);
@@ -213,6 +248,13 @@ describe('subscribe order API', () => {
       hash: 'failed-collect',
       source: h.investor.publicKey,
       successful: false,
+      operation: {
+        type: 'payment',
+        destination: h.issuer.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
 
     const reserved = h.container.orderRepository.reserve('idem-retry-collect', {
@@ -265,18 +307,31 @@ describe('subscribe order API', () => {
       { collectTxHash: 'collect-tx' },
     );
     if (!collecting.ok) throw collecting.error;
-
     h.seedTransaction({
       hash: 'collect-tx',
       source: h.investor.publicKey,
       memo: `${orderId}:collect`,
       successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.issuer.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
     h.seedTransaction({
       hash: 'refund-tx',
       source: h.issuer.publicKey,
       memo: `${orderId}:refund`,
       successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.investor.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
     });
 
     const response = await postOrder(h, 'idem-refund-guard');
@@ -291,6 +346,161 @@ describe('subscribe order API', () => {
     expect(stored.value?.mintTxHash).toBeNull();
     // Onboarding only: the collect was seeded and no mint was submitted.
     expect(h.submitted).toHaveLength(1);
+  });
+
+  it('replays an idempotency key across a NAV change without conflict', async () => {
+    const h = start();
+    await onboard(h);
+    fund(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-nav-change', {
+      kind: 'redeem',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('40'),
+      sharesMinor: parseUnits('40'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+    const burning = h.container.orderRepository.updateStatus(
+      reserved.value.order.id,
+      'BURNING',
+      { burnTxHash: 'burn-tx' },
+    );
+    if (!burning.ok) throw burning.error;
+    const paying = h.container.orderRepository.updateStatus(
+      reserved.value.order.id,
+      'PAYING',
+      { payoutTxHash: 'payout-tx' },
+    );
+    if (!paying.ok) throw paying.error;
+    const finished = h.container.orderRepository.updateStatus(
+      reserved.value.order.id,
+      'SETTLED',
+    );
+    if (!finished.ok) throw finished.error;
+
+    const replay = await postRedeem(h, 'idem-nav-change', '40');
+    expect(replay.statusCode).toBe(200);
+    expect(orderOf(replay).id).toBe(reserved.value.order.id);
+    expect(h.submitted).toHaveLength(1);
+  });
+
+  it('returns the original order on a FAILED terminal replay instead of 409', async () => {
+    const h = start();
+    await onboard(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-terminal', {
+      kind: 'subscribe',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+    const failed = h.container.orderRepository.updateStatus(
+      reserved.value.order.id,
+      'FAILED',
+    );
+    if (!failed.ok) throw failed.error;
+
+    const replay = await postOrder(h, 'idem-terminal');
+    expect(replay.statusCode).toBe(200);
+    expect(orderOf(replay)).toMatchObject({
+      id: reserved.value.order.id,
+      status: 'FAILED',
+    });
+    // Terminal replay never touches the chain.
+    expect(h.submitted).toHaveLength(1);
+  });
+
+  it('does not reuse a collect memo whose destination is wrong', async () => {
+    const h = start();
+    await onboard(h);
+    fund(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-wrong-dest', {
+      kind: 'subscribe',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+
+    const orderId = reserved.value.order.id;
+    // Same memo, but the payment went to a third party: not our collect.
+    h.seedTransaction({
+      hash: 'wrong-destination',
+      source: h.investor.publicKey,
+      memo: `${orderId}:collect`,
+      successful: true,
+      operation: {
+        type: 'payment',
+        destination: 'GNOTTHEISSUER00000000000000000000000000000000000000',
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '100',
+      },
+    });
+
+    const response = await postOrder(h, 'idem-wrong-dest');
+    expect(response.statusCode).toBe(200);
+
+    const order = orderOf(response);
+    expect(order.status).toBe('SETTLED');
+    // A fresh collect was submitted; the mismatched memo was not trusted.
+    expect(order.collectTxHash).toBe('tx-2');
+    expect(order.collectTxHash).not.toBe('wrong-destination');
+    // Onboarding + fresh collect + mint.
+    expect(h.submitted).toHaveLength(3);
+  });
+
+  it('does not reuse a collect memo whose amount is wrong', async () => {
+    const h = start();
+    await onboard(h);
+    fund(h);
+
+    const reserved = h.container.orderRepository.reserve('idem-wrong-amount', {
+      kind: 'subscribe',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+
+    const orderId = reserved.value.order.id;
+    // Same memo and destination, but only 1 USDC moved: not our collect.
+    h.seedTransaction({
+      hash: 'wrong-amount',
+      source: h.investor.publicKey,
+      memo: `${orderId}:collect`,
+      successful: true,
+      operation: {
+        type: 'payment',
+        destination: h.issuer.publicKey,
+        asset_code: 'USDC',
+        asset_issuer: h.issuer.publicKey,
+        amount: '1',
+      },
+    });
+
+    const response = await postOrder(h, 'idem-wrong-amount');
+    expect(response.statusCode).toBe(200);
+
+    const order = orderOf(response);
+    expect(order.status).toBe('SETTLED');
+    expect(order.collectTxHash).toBe('tx-2');
+    expect(order.collectTxHash).not.toBe('wrong-amount');
+    expect(h.submitted).toHaveLength(3);
   });
 
   it('requires an existing, eligible investor', async () => {
