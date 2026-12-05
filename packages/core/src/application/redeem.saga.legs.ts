@@ -48,7 +48,16 @@ export async function burn(
       },
       clawed.error,
     );
-    if (!outcome.ok) return outcome;
+    if (!outcome.ok) {
+      // The chain lookup itself failed: outcome unknown, no terminal state.
+      return err(
+        new AppError(
+          'CONFLICT',
+          'Clawback outcome is unknown; order is resumable',
+          outcome.error,
+        ),
+      );
+    }
     if (outcome.value === 'unknown') {
       return err(
         new AppError('CONFLICT', 'Clawback outcome is unknown; order is resumable'),
