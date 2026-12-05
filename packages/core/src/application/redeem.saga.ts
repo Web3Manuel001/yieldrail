@@ -84,7 +84,16 @@ async function returnedOnChain(
       amount: order.sharesMinor,
     },
   );
-  if (!found.ok) return found;
+  if (!found.ok) {
+    // The chain lookup itself failed: outcome unknown, no terminal state.
+    return err(
+      new AppError(
+        'CONFLICT',
+        'Return outcome is unknown; order is resumable',
+        found.error,
+      ),
+    );
+  }
   if (found.value === null) return ok(null);
 
   const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {

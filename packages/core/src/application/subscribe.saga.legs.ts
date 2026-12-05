@@ -74,7 +74,16 @@ export async function collect(
           amount: order.usdcAmountMinor,
         },
       );
-      if (!found.ok) return found;
+      if (!found.ok) {
+        // The chain lookup itself failed: outcome unknown, no terminal state.
+        return err(
+          new AppError(
+            'CONFLICT',
+            'Collect outcome is unknown; order is resumable',
+            found.error,
+          ),
+        );
+      }
       if (found.value !== null) {
         return deps.orders.updateStatus(order.id, 'COLLECTING', {
           collectTxHash: found.value,
@@ -124,7 +133,16 @@ export async function mint(
       amount: order.usdcAmountMinor,
     },
   );
-  if (!priorRefund.ok) return priorRefund;
+  if (!priorRefund.ok) {
+    // The chain lookup itself failed: outcome unknown, do not mint blind.
+    return err(
+      new AppError(
+        'CONFLICT',
+        'Refund outcome is unknown; order is resumable',
+        priorRefund.error,
+      ),
+    );
+  }
   if (priorRefund.value !== null) {
     const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
       refundTxHash: priorRefund.value,

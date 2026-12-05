@@ -63,7 +63,16 @@ export async function returnUstbl(
     },
     submitted.error,
   );
-  if (!outcome.ok) return outcome;
+  if (!outcome.ok) {
+    // The chain lookup itself failed: outcome unknown, no terminal state.
+    return err(
+      new AppError(
+        'CONFLICT',
+        'Return outcome is unknown; order is resumable',
+        outcome.error,
+      ),
+    );
+  }
 
   if (outcome.value === 'found') {
     const found = await deps.chain.findPaymentByMemo(
@@ -75,7 +84,16 @@ export async function returnUstbl(
         amount: order.sharesMinor,
       },
     );
-    if (!found.ok) return found;
+    if (!found.ok) {
+      // The chain lookup itself failed: outcome unknown, no terminal state.
+      return err(
+        new AppError(
+          'CONFLICT',
+          'Return outcome is unknown; order is resumable',
+          found.error,
+        ),
+      );
+    }
     if (found.value !== null) {
       const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
         refundTxHash: found.value,

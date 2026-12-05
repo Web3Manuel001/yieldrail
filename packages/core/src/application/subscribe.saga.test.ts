@@ -16,8 +16,10 @@ import {
 } from '@yieldrail/core';
 import { describe, expect, it } from 'vitest';
 
+import { refund } from './subscribe.saga.compensation';
+import { recordedLeg } from './subscribe.saga.leg';
 import { runSubscribeSaga } from './subscribe.saga';
-import { mint } from './subscribe.saga.legs';
+import { collect, mint } from './subscribe.saga.legs';
 
 const ORDER: Order = {
   id: 'order-1',
@@ -188,5 +190,124 @@ describe('mint() never refunds on an unknown outcome', () => {
     expect(result.value.status).toBe('MINTING');
     expect(result.value.mintTxHash).toBe('mint-tx');
     expect(state.patch.refundTxHash ?? null).toBeNull();
+  });
+});
+
+describe('every failed chain lookup reads as CONFLICT 409', () => {
+  const scanFailed = async (): Promise<Result<string | null, AppError>> => ({
+    ok: false,
+    error: new AppError('CHAIN', 'scan failed'),
+  });
+
+  it('collect(): the found-branch re-scan failing leaves the order untouched', async () => {
+    const { deps, state } = setup();
+    let scans = 0;
+    deps.chain.findPaymentByMemo = async () => {
+      scans += 1;
+      // The resolver's scan sees the landed collect; the re-scan does not.
+      if (scans === 1) return { ok: true, value: 'collect-tx' };
+      return scanFailed();
+    };
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await collect(deps, ORDER, 'wallet', false);
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Collect outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('mint(): the prior-refund scan failing never submits the mint', async () => {
+    const { deps, state } = setup('COLLECTING');
+    let submits = 0;
+    deps.chain.findPaymentByMemo = scanFailed;
+    deps.chain.submitPayment = async () => {
+      submits += 1;
+      return { ok: true, value: 'tx' };
+    };
+
+    const result = await mint(
+      deps,
+      { ...ORDER, status: 'COLLECTING', collectTxHash: 'collect-tx' },
+      'wallet',
+    );
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Refund outcome is unknown; order is resumable',
+    );
+    // The scan failed, so minting blind was never attempted.
+    expect(submits).toBe(0);
+    expect(state.calls).toBe(0);
+  });
+
+  it('refund(): the outcome scan itself failing suspends nothing', async () => {
+    const { deps, state } = setup('MINTING');
+    deps.chain.findPaymentByMemo = scanFailed;
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await refund(
+      deps,
+      ORDER,
+      'wallet',
+      new AppError('CHAIN', 'mint failed'),
+    );
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Refund outcome is unknown; order is resumable',
+    );
+    // No REFUNDED, no SUSPENSE: the outcome never resolved.
+    expect(state.calls).toBe(0);
+  });
+
+  it('refund(): the found-branch re-scan failing suspends nothing', async () => {
+    const { deps, state } = setup('MINTING');
+    let scans = 0;
+    deps.chain.findPaymentByMemo = async () => {
+      scans += 1;
+      if (scans === 1) return { ok: true, value: 'refund-tx' };
+      return scanFailed();
+    };
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await refund(
+      deps,
+      ORDER,
+      'wallet',
+      new AppError('CHAIN', 'mint failed'),
+    );
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Refund outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('recordedLeg(): the status lookup failing waits for no decision', async () => {
+    const { deps } = setup();
+    deps.chain.getTransactionStatus = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'status unavailable'),
+    });
+
+    const result = await recordedLeg(deps.chain, 'tx-9', 'burn');
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Transaction status lookup failed; order is resumable',
+    );
   });
 });

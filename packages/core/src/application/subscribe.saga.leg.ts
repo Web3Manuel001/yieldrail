@@ -59,7 +59,17 @@ export async function recordedLeg(
   if (hash === null) return ok('retry');
 
   const status = await chain.getTransactionStatus(hash);
-  if (!status.ok) return status;
+  if (!status.ok) {
+    // The chain lookup itself failed: the recorded leg's outcome is unknown,
+    // so the saga must not decide confirmed-vs-retry without reading it.
+    return err(
+      new AppError(
+        'CONFLICT',
+        'Transaction status lookup failed; order is resumable',
+        status.error,
+      ),
+    );
+  }
 
   return decide(status.value, leg, hash);
 }

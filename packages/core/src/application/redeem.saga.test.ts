@@ -16,7 +16,9 @@ import {
 } from '@yieldrail/core';
 import { describe, expect, it } from 'vitest';
 
-import { burn } from './redeem.saga.legs';
+import { runRedeemSaga } from './redeem.saga';
+import { returnUstbl } from './redeem.saga.compensation';
+import { burn, payout } from './redeem.saga.legs';
 
 const ORDER: Order = {
   id: 'order-1',
@@ -129,5 +131,138 @@ describe('burn() never terminates on an unknown outcome', () => {
     expect(result.value.status).toBe('BURNING');
     expect(result.value.burnTxHash).toBe('burn-tx');
     expect(state.patch.refundTxHash ?? null).toBeNull();
+  });
+});
+
+describe('every failed chain lookup reads as CONFLICT 409', () => {
+  const BURNING: Order = { ...ORDER, status: 'BURNING', burnTxHash: 'burn-tx' };
+  const scanFailed = async (): Promise<Result<string | null, AppError>> => ({
+    ok: false,
+    error: new AppError('CHAIN', 'scan failed'),
+  });
+
+  it('burn(): the found-branch re-scan failing leaves the order untouched', async () => {
+    const { deps, state } = setup();
+    let scans = 0;
+    deps.chain.findPaymentByMemo = async () => {
+      scans += 1;
+      // The resolver's scan sees the landed clawback; the re-scan does not.
+      if (scans === 1) return { ok: true, value: 'burn-tx' };
+      return scanFailed();
+    };
+    deps.chain.clawback = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await burn(deps, ORDER, 'wallet', false);
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Clawback outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('payout(): the outcome scan itself failing leaves the order untouched', async () => {
+    const { deps, state } = setup();
+    deps.chain.findPaymentByMemo = scanFailed;
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await payout(deps, BURNING, 'wallet');
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Payout outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('payout(): the found-branch re-scan failing leaves the order untouched', async () => {
+    const { deps, state } = setup();
+    let scans = 0;
+    deps.chain.findPaymentByMemo = async () => {
+      scans += 1;
+      if (scans === 1) return { ok: true, value: 'payout-tx' };
+      return scanFailed();
+    };
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await payout(deps, BURNING, 'wallet');
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Payout outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('returnUstbl(): the outcome scan itself failing suspends nothing', async () => {
+    const { deps, state } = setup();
+    deps.chain.findPaymentByMemo = scanFailed;
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await returnUstbl(
+      deps,
+      ORDER,
+      'wallet',
+      new AppError('CHAIN', 'payout failed'),
+    );
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Return outcome is unknown; order is resumable',
+    );
+    // No REFUNDED, no SUSPENSE: the outcome never resolved.
+    expect(state.calls).toBe(0);
+  });
+
+  it('returnUstbl(): the found-branch re-scan failing suspends nothing', async () => {
+    const { deps, state } = setup();
+    let scans = 0;
+    deps.chain.findPaymentByMemo = async () => {
+      scans += 1;
+      if (scans === 1) return { ok: true, value: 'return-tx' };
+      return scanFailed();
+    };
+    deps.chain.submitPayment = async () => ({
+      ok: false,
+      error: new AppError('CHAIN', 'transport timeout'),
+    });
+
+    const result = await returnUstbl(
+      deps,
+      ORDER,
+      'wallet',
+      new AppError('CHAIN', 'payout failed'),
+    );
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Return outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
+  });
+
+  it('returnedOnChain(): the resume-guard scan failing advances nothing', async () => {
+    const { deps, state } = setup();
+    deps.chain.findPaymentByMemo = scanFailed;
+
+    const result = await runRedeemSaga(deps, BURNING, 'wallet');
+
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(!result.ok && result.error.message).toBe(
+      'Return outcome is unknown; order is resumable',
+    );
+    expect(state.calls).toBe(0);
   });
 });
