@@ -590,3 +590,45 @@ Error text now reads `mint outcome unknown; order remains resumable` (the spec's
 - `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
 - `pnpm test`: **43 files / 229 tests pass** (was 226 after A–F).
 - Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
+
+---
+
+## Phase 0 item 2 — `collect()` never terminates on an unknown outcome (`a488879` + `74490da`)
+
+Agent: complete — awaiting reviewer verdict. Two commits on `task/collect-unknown-outcome`, on top of the squash-merged Phase 0 (`abb200e`). TESTNET ONLY.
+
+**The problem.** `collect()`'s `if (!paid.ok)` block opened with `if (short) return fail(...)` — an *early* terminal decision taken before the outcome was classified. A resuming order (`resuming = true`, so the pre-submit `short && !resuming` guard is skipped) with a genuinely short balance whose collect submit then hit a chain timeout would be marked `FAILED` / `INSUFFICIENT_FUNDS` even though the collect may already have landed. Terminating on an unknown outcome.
+
+**The fix.** `resolveLegErrorOutcome` now runs first; the early guard is gone:
+
+| Case | Result |
+|---|---|
+| `!outcome.ok` (lookup itself failed) | `CONFLICT` 409, **no terminal state** |
+| `'unknown'` | `CONFLICT` 409, **no terminal state** |
+| `'found'` | existing hash-recording logic (re-scan, `updateStatus('COLLECTING', …)`) |
+| `'pre-submit'` \| `'confirmed-failed'` | `fail(...)`, mapping a short balance to `INSUFFICIENT_FUNDS` so genuine underfunding keeps its 422 |
+
+The pre-submit `short && !resuming` check *before* submission is unchanged — nothing has been submitted there, so it is safe.
+
+**Invariant: an order reaches a terminal state only when the chain's outcome is known.**
+
+**Test (`a488879`).** `resuming = true`, balance short, submit returns a chain timeout, memo scan finds nothing → 409 `CONFLICT`, order stays `PENDING`, no `FAILED`, no refund, no compensation, no `investor.order.failed` event. **Mutation-verified:** restoring the early `if (short) return fail(...)` fails it with `422` instead of `409` — the only test that fails.
+
+**Minor notes (all non-blocking, per instruction):**
+
+1. **`VALIDATION` = pre-submission contract** documented in `leg-outcome.ts`'s doc comment (not `chain.port.ts` — crown jewel). The whole `pre-submit` branch and every compensation keyed to it rest on that guarantee.
+2. **Double scan** (resolver scans, `found` branch re-scans for the hash) left as-is — correct, fails safe, two Horizon calls. Resolver returning `{ outcome, hash }` deferred: not now.
+3. **`settle()`'s `postSubscribe` indent** fixed 4 → 2 spaces. Prettier **not** run repo-wide: there is no config, and it flags crown jewels (`money.ts`), so it is not the project standard here — running `--write` would create a large unrelated diff.
+4. **Test 250-line cap** treated as production-only per instruction: `order.integration` (528) and `redeem.integration` (424) split deferred to a follow-up task; `order.repository.test` (260) left alone.
+
+**Only `collect()` changed behaviourally.** `mint()`, `settle()`, and the `:refund` guard untouched; no new helpers or ports; crown jewels unmodified; `subscribe.saga.legs.ts` is 227 lines (cap 250).
+
+### Verification
+
+- `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
+- `pnpm test`: **43 files / 230 tests pass** (was 229 after item 1).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
+
+### Branch hygiene disclosure
+
+The two commits were accidentally made on local `main` (this session started there because the Phase 0 branch had been squash-merged and `main` pulled). Before any push of `main`, both were moved intact to `task/collect-unknown-outcome` and `main` was reset to `origin/main` (`abb200e`). `main` was never pushed to.
