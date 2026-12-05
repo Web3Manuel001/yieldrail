@@ -34,13 +34,6 @@ export async function collect(
     legMemo(order.id, 'collect'),
   );
   if (!paid.ok) {
-    if (short) {
-      return fail(
-        deps,
-        order,
-        new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC'),
-      );
-    }
     const outcome = await resolveLegErrorOutcome(
       {
         chain: deps.chain,
@@ -55,14 +48,20 @@ export async function collect(
       },
       paid.error,
     );
-    if (!outcome.ok) return outcome;
+    if (!outcome.ok) {
+      // The chain lookup itself failed: outcome unknown, no terminal state.
+      return err(
+        new AppError(
+          'CONFLICT',
+          'Collect outcome is unknown; order is resumable',
+          outcome.error,
+        ),
+      );
+    }
     if (outcome.value === 'unknown') {
       return err(
         new AppError('CONFLICT', 'Collect outcome is unknown; order is resumable'),
       );
-    }
-    if (outcome.value === 'confirmed-failed') {
-      return fail(deps, order, paid.error);
     }
     // The memo scan found the collect (or the submission is known pre-submit).
     if (outcome.value === 'found') {
@@ -85,8 +84,17 @@ export async function collect(
         new AppError('CHAIN', 'Collect lookup changed unexpectedly', paid.error),
       );
     }
-    // VALIDATION is known to be pre-submit; fail without moving funds.
-    return fail(deps, order, paid.error);
+    // The outcome is now known, so terminating is safe: nothing moved
+    // (pre-submit) or the recorded collect is confirmed failed. A short
+    // balance is the underlying cause, so surface it as INSUFFICIENT_FUNDS
+    // rather than the submission error.
+    return fail(
+      deps,
+      order,
+      short
+        ? new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC')
+        : paid.error,
+    );
   }
 
   return deps.orders.updateStatus(order.id, 'COLLECTING', {
