@@ -1,4 +1,4 @@
-import type { Order, OrderKind } from '../orders/order';
+import type { Order, OrderKind } from '../flow/orders/order';
 import type { ClockPort } from '../ports/clock.port';
 import type { DomainEvent, EventBusPort } from '../ports/event-bus.port';
 import type { AppError } from '../shared/errors';

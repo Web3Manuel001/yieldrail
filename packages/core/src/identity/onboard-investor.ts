@@ -1,13 +1,13 @@
-import type { Eligibility, Tier } from '../identity/eligibility';
-import { createInvestor } from '../identity/investor';
-import { meetsMinimumTier } from '../identity/policy';
-import { issuePassport } from '../identity/passport';
+import type { Eligibility, Tier } from './eligibility';
+import { createInvestor } from './investor';
+import { meetsMinimumTier } from './policy';
+import { issuePassport } from './passport';
 import type { ChainPort } from '../ports/chain.port';
 import type { ClockPort } from '../ports/clock.port';
 import type { DomainEvent, EventBusPort } from '../ports/event-bus.port';
 import type { InvestorRepositoryPort } from '../ports/investor.repository.port';
 import type { PolicyPort } from '../ports/policy.port';
-import type { KycPort } from '../identity/kyc.port';
+import type { KycPort } from '../ports/kyc.port';
 import { AppError } from '../shared/errors';
 import { err, ok, type Result } from '../shared/result';
 

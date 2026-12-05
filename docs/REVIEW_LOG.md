@@ -674,3 +674,50 @@ Agent: complete — awaiting reviewer verdict. On `task/next` (= `origin/main` a
 - `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
 - `pnpm test`: **44 files / 233 tests pass** (was 43/230 after item 2).
 - Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
+
+---
+
+## Phase 0 item 5 — restructure: Flow / Books layout (`task/restructure-flow-books`)
+
+Agent: complete — awaiting reviewer verdict. Branch cut from `main` (`ac59ae5`). One commit, TESTNET ONLY. Pure code motion except where explicitly marked below.
+
+**Moves (22 files via `git mv`; content unchanged, import specifiers re-pointed):**
+
+| From | To |
+|---|---|
+| `orders/` | `flow/orders/` |
+| `sweeps/` | `flow/sweeps/` |
+| `application/subscribe.order.ts`, `redeem.order.ts` | `flow/use-cases/` |
+| `application/run-sweep.ts`, `create-sweep-rule.ts` | `flow/use-cases/` |
+| `application/{subscribe,redeem}.saga*` (9 files) | `flow/sagas/` |
+| `application/onboard-investor.ts` | `identity/` |
+| `identity/kyc.port.ts` | `ports/` |
+
+`application/` retains `leg-outcome.ts` (+ test) and `order.events.ts` / `sweep.events.ts` — saga support not covered by the move list.
+
+**Split (instructed):** `subscribe.saga.legs.ts` (227 lines at `ac59ae5`; the 245 figure is the 409 branch's) → `flow/sagas/subscribe.collect.ts` (102 lines) + `subscribe.mint.ts` (107 lines). Function bodies byte-identical; each file imports only what it uses; old file deleted; both importers repointed (`subscribe.saga.ts`, `subscribe.saga.test.ts`). ⚠️ **Merge interaction:** the unmerged `task/uniform-unknown-409` branch wraps two sites inside this file (collect found-re-scan, mint prior-refund) — whichever branch merges second gets a modify/delete conflict; those two wraps belong in `subscribe.collect.ts` / `subscribe.mint.ts`.
+
+**Position-read extraction (instructed — the single non-rename code hunk):** the read loop (`ledger.getPosition` → `nav.getNav` → `valueAtNav` → DTO, per product) moved verbatim from `apps/api/src/routes/positions.ts` into `books/positions/read-positions.ts`; the route is now a thin HTTP shell (query validation → investor 404 → `readPositions` → respond). **Barrel gains exactly 2 additive exports** — `readPositions`, `PositionDto`. Proof of the export claim: TypeScript-API export dump of `src/index.ts`, baseline worktree at `main` vs this branch → **97 → 99 exports, diff = `+PositionDto`, `+readPositions` only** — every pre-existing export byte-identical. `nav-positions.integration.test.ts` (7 tests) green: identical HTTP behaviour, same errors in the same order.
+
+**Barrel:** every other export line is a path swap only; nothing removed or renamed; **no consumer changed** (repo-wide: zero deep `@yieldrail/core/` imports, zero `core/src` cross-package imports).
+
+**Empty new dirs get one-line READMEs:** `flow/providers`, `books/ingestion`, `books/reconciliation`, `books/statements`.
+
+**v1/v2 → Flow / Books:** `AGENTS.md` line 11 now reads "NEVER fork into Flow / Books codebases". **Kept as flagged (reviewer ruling):** the seed idempotency-key suffix `seed:subscribe:…:v1` in `scripts/seed-steps.ts` + `scripts/seed-demo.test.ts` — renaming it would change a request input (replay vs new order on a dev DB), i.e. a behaviour change; it versions the seed scenario, not a codebase. `/v1` HTTP paths are API versioning and stay.
+
+**Boundary comment:** `application/leg-outcome.ts`'s doc comment now states the pre-flight-vs-lookup boundary — pre-flight reads (e.g. `collect()`'s `getBalance`) happen before submission and fail fast as `CHAIN`/502 with nothing at stake; failed memo/status lookups surface as `CONFLICT`/409, outcome unknown, order resumable. The same boundary is recorded in `docs/ARCHITECTURE.md`.
+
+**New doc:** `docs/ARCHITECTURE.md` — the tree, the debugging map (symptom → file), the invariants.
+
+### Proof of safety
+
+- `pnpm typecheck`: **8/8** workspace projects green; safety flags untouched.
+- `pnpm test`: **44 files / 233 tests pass — exact baseline count.** Sorted `*.test.*` file lists before/after are byte-identical (none deleted, added, or weakened); the only test-file content change is one import specifier (`subscribe.saga.test.ts`).
+- Barrel export dump: 97 → 99, only the two sanctioned additions.
+- `git diff -M`: renames + import specifiers + the marked additions (2 README-bearing splits, extraction pair, 4 READMEs, ARCHITECTURE, AGENTS line, leg-outcome comment, route shell). Max production file 250 lines (`container.ts`, pre-existing at cap, untouched); core max 165 (cap 250).
+- Crown jewels untouched — `money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `chain.port.ts` absent from the diff.
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; ledger schema untouched; every money operation still idempotent.
+
+### Port diffs
+
+**None.** No port changed; `order.repository.port.ts` / `sweep-rule.repository.port.ts` / `kyc.port.ts` diffs are import lines only.

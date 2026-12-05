@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '../shared/errors';
 import type { Result } from '../shared/result';
 import { createInvestor, type Investor } from './investor';
-import type { KycVerification } from './kyc.port';
+import type { KycVerification } from '../ports/kyc.port';
 import { issuePassport } from './passport';
 import { DEMO_ELIGIBILITY_POLICY } from './policy.fixture';
 import type { EligibilityPolicy } from './policy';

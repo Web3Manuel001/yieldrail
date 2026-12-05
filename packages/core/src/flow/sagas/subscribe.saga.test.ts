@@ -17,7 +17,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { runSubscribeSaga } from './subscribe.saga';
-import { mint } from './subscribe.saga.legs';
+import { mint } from './subscribe.mint';
 
 const ORDER: Order = {
   id: 'order-1',

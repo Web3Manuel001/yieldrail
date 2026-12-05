@@ -1,5 +1,5 @@
-import { AppError } from '../shared/errors';
-import { err, ok, type Result } from '../shared/result';
+import { AppError } from '../../shared/errors';
+import { err, ok, type Result } from '../../shared/result';
 import type { OrderStatus } from './order';
 
 /**

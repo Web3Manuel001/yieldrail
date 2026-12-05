@@ -1,13 +1,14 @@
 import type { Order } from '../orders/order';
-import type { DomainEvent } from '../ports/event-bus.port';
-import { AppError } from '../shared/errors';
-import { err, ok, type Result } from '../shared/result';
-import type { OrderSettledPayload } from './order.events';
+import type { DomainEvent } from '../../ports/event-bus.port';
+import { AppError } from '../../shared/errors';
+import { err, ok, type Result } from '../../shared/result';
+import type { OrderSettledPayload } from '../../application/order.events';
 import type {
   SubscribeOrderDeps,
   SubscribeOrderResult,
-} from './subscribe.order';
-import { collect, mint } from './subscribe.saga.legs';
+} from '../use-cases/subscribe.order';
+import { collect } from './subscribe.collect';
+import { mint } from './subscribe.mint';
 import { recordedLeg } from './subscribe.saga.leg';
 
 async function settle(

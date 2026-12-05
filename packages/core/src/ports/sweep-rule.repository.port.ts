@@ -1,7 +1,7 @@
 import type { Stroops } from '../money/money';
 import type { AppError } from '../shared/errors';
 import type { Result } from '../shared/result';
-import type { SweepRule } from '../sweeps/sweep-rule';
+import type { SweepRule } from '../flow/sweeps/sweep-rule';
 
 /** Everything needed to store a rule; the id and timestamps are generated. */
 export interface SaveSweepRuleInput {

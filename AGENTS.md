@@ -8,7 +8,7 @@ Surface A — DISTRIBUTION (built): the pipe that lets apps offer yield to their
 Surface B — BACK OFFICE (building): the tool that proves what you own and earned.
   Provider ingestion, reconciliation (chain <-> provider <-> books), statements, tax lots, audit export.
 
-BOTH share ONE domain and ONE append-only ledger. NEVER fork into v1/v2 codebases,
+BOTH share ONE domain and ONE append-only ledger. NEVER fork into Flow / Books codebases,
 branches, or duplicate cores. The ledger is the substrate for both surfaces.
 
 Differentiation: Upshift has routing without the distributor's books. Crypto accounting

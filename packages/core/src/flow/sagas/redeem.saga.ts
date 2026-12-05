@@ -1,10 +1,10 @@
 import type { Order } from '../orders/order';
-import type { DomainEvent } from '../ports/event-bus.port';
-import { AppError } from '../shared/errors';
-import { err, ok, type Result } from '../shared/result';
-import type { OrderSettledPayload } from './order.events';
-import { publishFailure } from './order.events';
-import type { RedeemOrderDeps, RedeemOrderResult } from './redeem.order';
+import type { DomainEvent } from '../../ports/event-bus.port';
+import { AppError } from '../../shared/errors';
+import { err, ok, type Result } from '../../shared/result';
+import type { OrderSettledPayload } from '../../application/order.events';
+import { publishFailure } from '../../application/order.events';
+import type { RedeemOrderDeps, RedeemOrderResult } from '../use-cases/redeem.order';
 import { burn, payout } from './redeem.saga.legs';
 import { legMemo, recordedLeg, USTBL } from './subscribe.saga.leg';
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { STROOPS_PER_UNIT, parseUnits } from '../money/money';
-import { AppError } from '../shared/errors';
-import type { Result } from '../shared/result';
+import { STROOPS_PER_UNIT, parseUnits } from '../../money/money';
+import { AppError } from '../../shared/errors';
+import type { Result } from '../../shared/result';
 import { createOrder, type CreateOrderInput } from './order';
 
 function unwrap<T>(result: Result<T, AppError>): T {

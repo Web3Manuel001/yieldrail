@@ -1,7 +1,7 @@
 import type { Stroops } from '../money/money';
-import type { Order } from '../orders/order';
+import type { Order } from '../flow/orders/order';
 import type { DomainEvent } from '../ports/event-bus.port';
-import type { SweepRule } from '../sweeps/sweep-rule';
+import type { SweepRule } from '../flow/sweeps/sweep-rule';
 import type { SagaEventDeps } from './order.events';
 
 export interface SweepExecutedPayload {

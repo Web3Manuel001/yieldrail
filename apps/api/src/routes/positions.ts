@@ -1,4 +1,4 @@
-import { AppError, valueAtNav } from '@yieldrail/core';
+import { AppError, readPositions } from '@yieldrail/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -11,20 +11,6 @@ const listQuerySchema = z
   })
   .strict();
 
-interface PositionDto {
-  productId: string;
-  sharesMinor: string;
-  navScaled: string;
-  valueMinor: string;
-  remainderMinor: string;
-}
-
-/**
- * Read-only position valuation: shares from the ledger, priced at the
- * current NAV (`valueMinor = floor(shares * nav / 1e7)`, remainder kept).
- * It reports shares and value only — the investor's net-contributions
- * account is never presented as spendable cash.
- */
 export function registerPositionRoutes(
   app: FastifyInstance,
   container: ApiContainer,
@@ -48,27 +34,19 @@ export function registerPositionRoutes(
       );
     }
 
-    const positions: PositionDto[] = [];
-    for (const productId of container.products) {
-      const shares = container.ledger.getPosition(investor.value.id, productId);
-      if (!shares.ok) return sendError(reply, shares.error);
-
-      const nav = container.nav.getNav(productId);
-      if (!nav.ok) return sendError(reply, nav.error);
-
-      const { value, remainder } = valueAtNav(shares.value, nav.value);
-      positions.push({
-        productId,
-        sharesMinor: shares.value.toString(),
-        navScaled: nav.value.toString(),
-        valueMinor: value.toString(),
-        remainderMinor: remainder.toString(),
-      });
-    }
+    const positions = readPositions(
+      {
+        ledger: container.ledger,
+        nav: container.nav,
+        products: container.products,
+      },
+      investor.value.id,
+    );
+    if (!positions.ok) return sendError(reply, positions.error);
 
     return reply.status(200).send({
       investorId: investor.value.id,
-      positions,
+      positions: positions.value,
     });
   });
 }

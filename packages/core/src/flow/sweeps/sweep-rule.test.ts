@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { stroops } from '../money/money';
+import { stroops } from '../../money/money';
 import {
   DEFAULT_MIN_SWEEP_MINOR,
   createSweepRule,

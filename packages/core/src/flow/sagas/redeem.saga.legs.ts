@@ -1,8 +1,8 @@
 import type { Order } from '../orders/order';
-import { AppError } from '../shared/errors';
-import { err, type Result } from '../shared/result';
-import { resolveLegErrorOutcome } from './leg-outcome';
-import type { RedeemOrderDeps } from './redeem.order';
+import { AppError } from '../../shared/errors';
+import { err, type Result } from '../../shared/result';
+import { resolveLegErrorOutcome } from '../../application/leg-outcome';
+import type { RedeemOrderDeps } from '../use-cases/redeem.order';
 import { fail, returnUstbl } from './redeem.saga.compensation';
 import { legMemo, USDC, USTBL } from './subscribe.saga.leg';
 

@@ -1,4 +1,4 @@
-import type { Tier } from './eligibility';
+import type { Tier } from '../identity/eligibility';
 import { AppError } from '../shared/errors';
 import type { Result } from '../shared/result';
 

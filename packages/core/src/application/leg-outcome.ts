@@ -29,6 +29,14 @@ interface LegErrorContext {
  * branch — and every compensation keyed to it — rests on that guarantee;
  * an adapter that reports VALIDATION for an accepted-but-rejected tx would
  * authorise a refund against money that may have moved.
+ *
+ * Boundary — pre-flight vs lookup: this resolver runs only after a
+ * submission attempt. The pre-flight reads before it (such as `collect()`'s
+ * balance check) are not lookups: nothing was submitted, so a failed
+ * pre-flight read fails fast as `CHAIN` with the order untouched and
+ * nothing at stake. A failed memo or status LOOKUP inside this resolver
+ * propagates to the call site, which must surface it as `CONFLICT`/409:
+ * outcome unknown, order resumable, never a terminal decision.
  */
 export async function resolveLegErrorOutcome(
   context: LegErrorContext,
