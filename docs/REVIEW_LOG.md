@@ -674,3 +674,63 @@ Agent: complete — awaiting reviewer verdict. On `task/next` (= `origin/main` a
 - `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
 - `pnpm test`: **44 files / 233 tests pass** (was 43/230 after item 2).
 - Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
+
+---
+
+## Phase 0 item 4 — uniform unknown-outcome 409 (`task/uniform-unknown-409`)
+
+Agent: complete — awaiting reviewer verdict. Branch cut from `main` (`ac59ae5`). One commit, TESTNET ONLY.
+
+**The rule:** every failed chain lookup in the subscribe/redeem order sagas now returns `CONFLICT` 409 with the order left exactly as it was — resumable, never terminal, never a raw `CHAIN` 502.
+
+**Sites changed (11 — your 7 plus 4 my earlier audits missed):**
+
+| # | File | Site |
+|---|---|---|
+| 1 | `subscribe.saga.legs.ts` | `collect()` found-branch re-scan |
+| 2 | `subscribe.saga.legs.ts` | `mint()` prior-refund guard scan |
+| 3 | `redeem.saga.legs.ts` | `burn()` found-branch re-scan |
+| 4 | `redeem.saga.legs.ts` | `payout()` `!outcome.ok` |
+| 5 | `redeem.saga.legs.ts` | `payout()` found-branch re-scan |
+| 6 | `subscribe.saga.compensation.ts` | `refund()` `!outcome.ok` |
+| 7 | `subscribe.saga.compensation.ts` | `refund()` found-branch re-scan |
+| 8 | `redeem.saga.compensation.ts` | `returnUstbl()` `!outcome.ok` |
+| 9 | `redeem.saga.compensation.ts` | `returnUstbl()` found-branch re-scan |
+| 10 | `redeem.saga.ts` | `returnedOnChain()` resume-guard scan |
+| 11 | `subscribe.saga.leg.ts` | `recordedLeg()` status lookup |
+
+Sites 1, 2, 10, 11 were **not** in the task's enumeration — they surfaced from a full audit of `!x.ok` returns across both sagas (my earlier disclosures covered only 3–5). Each is the identical failure class: a `findPaymentByMemo` / `getTransactionStatus` / `resolveLegErrorOutcome` read fails → raw `CHAIN` propagated → 502, order untouched.
+
+**Deliberately untouched:** every resolved-outcome branch (`found`/`pre-submit`/`confirmed-failed`/`unknown` handling, `'… lookup changed unexpectedly'`, `decide()`'s pending/not-found wait); all `fail()` / `refund()` / `returnUstbl()` / SUSPENSE gating; the three existing 502 tests (all resolved-outcome paths returning the original cause); `getBalance` in `collect()` — a pre-flight balance read, not a memo/status lookup, so it keeps its honest 502 for a Horizon outage (flagging it: say the word if you want it uniform too); sweep and onboarding chain reads, outside the order sagas.
+
+**Port diffs: none.** No ports touched, no helpers added, crown jewels (`money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `chain.port.ts`) untouched. Largest file `subscribe.saga.legs.ts` is 245 lines (cap 250).
+
+**SUSPENSE question answered:** yes — SUSPENSE is reached only after a *resolved* outcome, but the resolution is `'pre-submit'` **or** `'confirmed-failed'`, not confirmed-failed alone. After `!outcome.ok` returns (line 66) and the `found` and `unknown` branches return (68–97), the only values that can reach line 99 are `pre-submit | confirmed-failed` — an unknown outcome can never suspend the order. Block around line 99 of `subscribe.saga.compensation.ts`:
+
+```ts
+  if (outcome.value === 'unknown') {
+    return err(
+      new AppError('CONFLICT', 'Refund outcome is unknown; order is resumable'),
+    );
+  }
+
+  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE', {}, order.status);
+  if (!suspended.ok) return suspended;
+
+  await publishReconBreak(deps, suspended.value, cause);
+  return err(
+    new AppError(
+      'CHAIN',
+      'Mint failed and the USDC refund could not be submitted',
+      submitted.error,
+    ),
+  );
+```
+
+**Tests (+11):** one per site, in `subscribe.saga.test.ts` (5) and `redeem.saga.test.ts` (6), each asserting `CONFLICT`, the exact message, and that no state transition occurred (`state.calls === 0`; the prior-refund test also proves no mint submission). **Mutation-verified in one batch:** reverting all 11 production wraps (git reverse-apply, tests kept) fails exactly those 11 with `expected 'CHAIN' to be 'CONFLICT'` while all 7 pre-existing unit tests still pass — no existing behaviour moved. Wraps restored, tree re-verified green.
+
+### Verification
+
+- `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
+- `pnpm test`: **44 files / 244 tests pass** (was 233).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.

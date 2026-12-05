@@ -73,7 +73,16 @@ export async function burn(
           amount: order.sharesMinor,
         },
       );
-      if (!found.ok) return found;
+      if (!found.ok) {
+        // The chain lookup itself failed: outcome unknown, no terminal state.
+        return err(
+          new AppError(
+            'CONFLICT',
+            'Clawback outcome is unknown; order is resumable',
+            found.error,
+          ),
+        );
+      }
       if (found.value !== null) {
         return deps.orders.updateStatus(order.id, 'BURNING', {
           burnTxHash: found.value,
@@ -124,7 +133,16 @@ export async function payout(
       },
       paid.error,
     );
-    if (!outcome.ok) return outcome;
+    if (!outcome.ok) {
+      // The chain lookup itself failed: outcome unknown, no terminal state.
+      return err(
+        new AppError(
+          'CONFLICT',
+          'Payout outcome is unknown; order is resumable',
+          outcome.error,
+        ),
+      );
+    }
     if (outcome.value === 'unknown') {
       return err(
         new AppError('CONFLICT', 'Payout outcome is unknown; order is resumable'),
@@ -140,7 +158,16 @@ export async function payout(
           amount: order.usdcAmountMinor,
         },
       );
-      if (!found.ok) return found;
+      if (!found.ok) {
+        // The chain lookup itself failed: outcome unknown, no terminal state.
+        return err(
+          new AppError(
+            'CONFLICT',
+            'Payout outcome is unknown; order is resumable',
+            found.error,
+          ),
+        );
+      }
       if (found.value !== null) {
         return deps.orders.updateStatus(order.id, 'PAYING', {
           payoutTxHash: found.value,
