@@ -99,6 +99,45 @@ describe('subscribe order failure paths', () => {
       code: 'CHAIN',
     });
   });
+  it('leaves a resumable short-balance collect in PENDING when the submit times out', async () => {
+    // resuming = true: this replays an already-reserved PENDING order, so the
+    // pre-submit short-balance guard is skipped and the submit actually runs.
+    harness = createHarness({
+      timeoutAfterAccept: (_transaction, index) => index === 2,
+    });
+    const h = harness;
+    await onboard(h);
+    h.setBalance(h.investor.publicKey, 'USDC', parseUnits('99'));
+
+    const reserved = h.container.orderRepository.reserve('idem-short-resume', {
+      kind: 'subscribe',
+      investorId: INVESTOR_ID,
+      productId: PRODUCT_ID,
+      usdcAmountMinor: parseUnits('100'),
+      sharesMinor: parseUnits('100'),
+      navScaled: 10_000_000n,
+      remainderMinor: 0n,
+    });
+    if (!reserved.ok) throw reserved.error;
+
+    const response = await postOrder(h, 'idem-short-resume');
+    expect(response.statusCode).toBe(409);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-short-resume',
+    );
+    if (!stored.ok) throw stored.error;
+    if (stored.value === null) throw new Error('order was not reserved');
+    // The outcome is unknown, so nothing may terminate: not FAILED, no
+    // refund, no compensation of any kind.
+    expect(stored.value.status).toBe('PENDING');
+    expect(stored.value.collectTxHash).toBeNull();
+    expect(stored.value.refundTxHash).toBeNull();
+    // Onboarding + the timed-out collect only.
+    expect(h.submitted).toHaveLength(2);
+    expect(eventTypes(h)).toEqual(['investor.kyc.approved']);
+  });
+
   it('leaves the order resumable when a mint timeout has an unknown outcome', async () => {
     harness = createHarness({
       timeoutAfterAccept: (_transaction, index) => index === 3,

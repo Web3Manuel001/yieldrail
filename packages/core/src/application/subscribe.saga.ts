@@ -23,15 +23,15 @@ async function settle(
     return err(new AppError('INTERNAL', 'Clock returned an invalid date'));
   }
 
-    const posted = deps.ledger.postSubscribe({
-      orderId: order.id,
-      investorId: order.investorId,
-      productId: order.productId,
-      usdcAmountMinor: order.usdcAmountMinor,
-      sharesMinor: order.sharesMinor,
-      effectiveDate: now.toISOString().slice(0, 10),
-    });
-    if (!posted.ok) return posted;
+  const posted = deps.ledger.postSubscribe({
+    orderId: order.id,
+    investorId: order.investorId,
+    productId: order.productId,
+    usdcAmountMinor: order.usdcAmountMinor,
+    sharesMinor: order.sharesMinor,
+    effectiveDate: now.toISOString().slice(0, 10),
+  });
+  if (!posted.ok) return posted;
 
   const settled = deps.orders.updateStatus(order.id, 'SETTLED', {}, order.status);
   if (!settled.ok) return settled;
