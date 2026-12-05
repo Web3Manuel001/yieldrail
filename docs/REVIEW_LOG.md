@@ -550,3 +550,43 @@ Three `*.test.ts` files are over 250 (`order.integration` 528, `redeem.integrati
 - `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
 - `pnpm test`: **43 files / 226 tests pass** (main baseline 41/206 → +2 files, +20 tests).
 - Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced (triggers green).
+
+---
+
+## Phase 0 item 1 — `mint()` never refunds on an unknown outcome (`819d9ef` + `75f6e2a`)
+
+Agent: complete — awaiting reviewer verdict. Two commits on `task/phase0-money-safety`, on top of A–F. TESTNET ONLY.
+
+**The problem.** The pre-Phase-0 `mint()` was `if (!minted.ok) return refund(deps, order, wallet, minted.error)` — every submit error refunded USDC, including a transport timeout that fired *after* Horizon had already accepted the mint. In that window USTBL may have reached the investor while the refund also returns their USDC: paid twice.
+
+**The fix.** `mint()` in `packages/core/src/application/subscribe.saga.legs.ts` only reaches `refund()` when the chain proves nothing moved:
+
+| Case | Result |
+|---|---|
+| `minted.ok` | `updateStatus(id, 'MINTING', { mintTxHash })` — unchanged |
+| outcome/landing scan fails (`!found.ok`) | `CONFLICT` "mint outcome unknown; order remains resumable", **no refund**, order untouched |
+| mint found on chain despite the error | `updateStatus(id, 'MINTING', { mintTxHash: found.value })` |
+| pre-submit `VALIDATION`, or recorded tx confirmed failed | `refund(...)` — nothing landed, so no double-pay |
+| `CHAIN`/other with no match on chain | `CONFLICT`, **no refund**, order resumable |
+
+**Invariant: a refund is issued only when the chain is known not to have minted.**
+
+**Reconciliation against the written spec — three deliberate deviations, please confirm.**
+
+1. **(a) I kept the `MemoExpectation`.** The spec's `findPaymentByMemo(deps.issuerAddress, legMemo(order.id, 'mint'))` omits the third argument. Dropping it would silently undo Phase 0 **E**: a memo match would no longer verify destination/asset/exact amount, so someone else's USTBL payment carrying our memo would be recorded as our mint. The scan runs through `resolveLegErrorOutcome`, which passes the expectation.
+2. **(c) I kept `order.status` on both `updateStatus` calls.** The spec writes `updateStatus(order.id, 'MINTING', { mintTxHash: found.value })` with no expected status. Omitting it drops Phase 0 **B**'s compare-and-set: a stale runner could overwrite a status another runner already advanced.
+3. **(d) I refund on `confirmed-failed` as well as `pre-submit`.** The spec's literal condition is `found.value === null && minted.error.code === 'VALIDATION'`. A confirmed-failed recorded tx is *stronger* evidence than VALIDATION — the chain states the mint failed — and HARD RULE 3 says "compensate only on confirmed 'failed'". Excluding it would strand every confirmed-failed mint in `MINTING` forever and break `compensates with a refund when the mint is confirmed failed`.
+
+Error text now reads `mint outcome unknown; order remains resumable` (the spec's wording) rather than the previous `Mint outcome is unknown; order is resumable`. `collect()` keeps its original phrasing — out of scope for this task.
+
+**Only `mint()` changed.** `collect()`, `settle()`, and the `:refund` prior-refund guard are untouched; no new helpers or ports; `chain.port.ts`, `money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts` unmodified. `subscribe.saga.legs.ts` is 219 lines (cap 250).
+
+**Tests (+3, `75f6e2a`).** Spec (b) — lookup failure → 409 instead of a propagated 502 — was the substantive change and had no coverage, so all three paths are now pinned: outcome scan fails → CONFLICT/one submission/no refund/no CAS; landed-mint re-scan fails → same; mint found despite the error → `MINTING` with the hash and `refundTxHash` still null.
+
+**Mutation check.** Reverting either `!found.ok` site to `return outcome` / `return found` (the old propagate-the-raw-error behaviour) fails both 409 assertions with `expected 'CHAIN' to be 'CONFLICT'`. Reverted; tree re-verified green.
+
+### Verification
+
+- `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
+- `pnpm test`: **43 files / 229 tests pass** (was 226 after A–F).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
