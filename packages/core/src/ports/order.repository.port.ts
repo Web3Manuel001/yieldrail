@@ -1,5 +1,5 @@
 import type { Stroops } from '../money/money';
-import type { Order, OrderKind, OrderStatus } from '../orders/order';
+import type { Order, OrderKind, OrderStatus } from '../flow/orders/order';
 import type { AppError } from '../shared/errors';
 import type { Result } from '../shared/result';
 
