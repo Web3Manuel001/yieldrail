@@ -3,6 +3,7 @@ import { AppError } from '../shared/errors';
 import { err, type Result } from '../shared/result';
 import { publishFailure, publishReconBreak } from './order.events';
 import type { SubscribeOrderDeps } from './subscribe.order';
+import { resolveLegErrorOutcome } from './leg-outcome';
 import { legMemo } from './subscribe.saga.leg';
 
 const USDC = 'USDC';
@@ -13,7 +14,7 @@ export async function fail(
   order: Order,
   cause: AppError,
 ): Promise<Result<Order, AppError>> {
-  const failed = deps.orders.updateStatus(order.id, 'FAILED');
+  const failed = deps.orders.updateStatus(order.id, 'FAILED', {}, order.status);
   if (!failed.ok) return failed;
 
   await publishFailure(deps, failed.value, 'FAILED', cause);
@@ -30,7 +31,7 @@ export async function refund(
   wallet: string,
   cause: AppError,
 ): Promise<Result<Order, AppError>> {
-  const refunded = await deps.chain.submitPayment(
+  const submitted = await deps.chain.submitPayment(
     deps.issuerAddress,
     wallet,
     USDC,
@@ -38,17 +39,64 @@ export async function refund(
     legMemo(order.id, 'refund'),
   );
 
-  if (refunded.ok) {
+  if (submitted.ok) {
     const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
-      refundTxHash: refunded.value,
-    });
+      refundTxHash: submitted.value,
+    }, order.status);
     if (!updated.ok) return updated;
 
     await publishFailure(deps, updated.value, 'REFUNDED', cause);
     return err(cause);
   }
 
-  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE');
+  const outcome = await resolveLegErrorOutcome(
+    {
+      chain: deps.chain,
+      source: deps.issuerAddress,
+      memo: legMemo(order.id, 'refund'),
+      expect: {
+        counterparty: wallet,
+        asset: USDC,
+        amount: order.usdcAmountMinor,
+      },
+      recordedTxHash: order.refundTxHash,
+    },
+    submitted.error,
+  );
+  if (!outcome.ok) return outcome;
+
+  if (outcome.value === 'found') {
+    const found = await deps.chain.findPaymentByMemo(
+      deps.issuerAddress,
+      legMemo(order.id, 'refund'),
+      {
+        counterparty: wallet,
+        asset: USDC,
+        amount: order.usdcAmountMinor,
+      },
+    );
+    if (!found.ok) return found;
+    if (found.value !== null) {
+      const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+        refundTxHash: found.value,
+      }, order.status);
+      if (!updated.ok) return updated;
+
+      await publishFailure(deps, updated.value, 'REFUNDED', cause);
+      return err(cause);
+    }
+    return err(
+      new AppError('CHAIN', 'Refund lookup changed unexpectedly', submitted.error),
+    );
+  }
+
+  if (outcome.value === 'unknown') {
+    return err(
+      new AppError('CONFLICT', 'Refund outcome is unknown; order is resumable'),
+    );
+  }
+
+  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE', {}, order.status);
   if (!suspended.ok) return suspended;
 
   await publishReconBreak(deps, suspended.value, cause);
@@ -56,7 +104,7 @@ export async function refund(
     new AppError(
       'CHAIN',
       'Mint failed and the USDC refund could not be submitted',
-      refunded.error,
+      submitted.error,
     ),
   );
 }

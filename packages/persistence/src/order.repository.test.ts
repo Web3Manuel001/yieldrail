@@ -106,6 +106,21 @@ describe('SqliteOrderRepository', () => {
     expect(conflicting.error.code).toBe('CONFLICT');
   });
 
+  it('rejects an idempotency key reused for different redeem share amounts', () => {
+    const { repo } = setup();
+
+    const first = repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
+    if (!first.ok) throw first.error;
+
+    const conflicting = repo.reserve(KEY, {
+      ...ORDER,
+      kind: 'redeem',
+      sharesMinor: parseUnits('2'),
+    });
+    if (conflicting.ok) throw new Error('expected redeem idempotency conflict');
+    expect(conflicting.error.code).toBe('CONFLICT');
+  });
+
   it('advances status through the state machine and records tx hashes', () => {
     const { repo } = setup();
 
@@ -131,6 +146,40 @@ describe('SqliteOrderRepository', () => {
     const settled = repo.updateStatus(id, 'SETTLED');
     if (!settled.ok) throw settled.error;
     expect(settled.value.status).toBe('SETTLED');
+  });
+
+  it('only allows the runner holding the expected status to advance', () => {
+    const { repo } = setup();
+
+    const reserved = repo.reserve(KEY, ORDER);
+    if (!reserved.ok) throw reserved.error;
+    const id = reserved.value.order.id;
+
+    const first = repo.updateStatus(id, 'COLLECTING', {
+      collectTxHash: 'collect-hash',
+    }, 'PENDING');
+    if (!first.ok) throw first.error;
+
+    // A second runner still holding PENDING repeats the same transition: the
+    // compare-and-set must reject it even though the transition is legal.
+    const duplicate = repo.updateStatus(id, 'COLLECTING', {
+      collectTxHash: 'other-hash',
+    }, 'PENDING');
+    if (duplicate.ok) throw new Error('stale runner unexpectedly advanced the order');
+    expect(duplicate.error.code).toBe('CONFLICT');
+
+    // A stale runner may not jump ahead either, however legal the jump looks.
+    const stale = repo.updateStatus(id, 'MINTING', {
+      collectTxHash: 'collect-hash',
+      mintTxHash: 'mint-hash',
+    }, 'PENDING');
+    if (stale.ok) throw new Error('stale runner unexpectedly advanced the order');
+    expect(stale.error.code).toBe('CONFLICT');
+
+    const unchanged = repo.findById(id);
+    if (!unchanged.ok) throw unchanged.error;
+    expect(unchanged.value?.status).toBe('COLLECTING');
+    expect(unchanged.value?.mintTxHash).toBeNull();
   });
 
   it('records a refund hash when compensation completes', () => {

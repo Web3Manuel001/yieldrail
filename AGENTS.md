@@ -1,11 +1,26 @@
 # AGENTS.md — YieldRail
 
-## POSITIONING (current)
-**One ledger, every yield provider.** The back office for on-chain holdings:
-reconcile chain vs books, per-investor positions, statements, audit trail.
-Yield routing (subscribe/redeem/sweep) is a FEATURE, not the headline.
-Destination once funded: the neutral distribution API across all providers
-(Upshift, Ground, Spiko, Ondo, Etherfuse become IssuerAdapters — not competitors we out-yield).
+## POSITIONING — ONE SYSTEM, TWO SURFACES
+**One integration to offer yield — and the books to prove it.**
+
+Surface A — DISTRIBUTION (built): the pipe that lets apps offer yield to their users.
+  Subscribe/redeem/sweep sagas, issuer adapters, eligibility + compliance passport.
+Surface B — BACK OFFICE (building): the tool that proves what you own and earned.
+  Provider ingestion, reconciliation (chain <-> provider <-> books), statements, tax lots, audit export.
+
+BOTH share ONE domain and ONE append-only ledger. NEVER fork into v1/v2 codebases,
+branches, or duplicate cores. The ledger is the substrate for both surfaces.
+
+Differentiation: Upshift has routing without the distributor's books. Crypto accounting
+tools have books without routing. Ground pitches both but has not launched. We build both
+on one ledger.
+
+GO-TO-MARKET: land with back office (sellable now, no licence, buyer already has the pain),
+expand into routing inside the same account. Outreach leads with back office;
+engineering ships both continuously. Build both, sell one at a time.
+
+Destination: the neutral distribution API across all providers — Upshift, Ground, Spiko,
+Ondo, Etherfuse become IssuerAdapters, not competitors we out-yield.
 
 ## ROLE
 Senior fintech infrastructure engineer. Production-grade, tested, boring code.

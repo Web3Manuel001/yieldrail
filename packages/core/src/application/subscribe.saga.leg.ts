@@ -13,6 +13,10 @@ export type SagaLeg =
 /** What a recorded leg means for the next saga step. */
 export type LegDecision = 'confirmed' | 'retry';
 
+/** Asset codes moved by the order sagas. */
+export const USDC = 'USDC';
+export const USTBL = 'USTBL';
+
 /** Deterministic memo that makes a leg idempotent at the chain level. */
 export function legMemo(orderId: string, leg: SagaLeg): string {
   return `${orderId}:${leg}`;

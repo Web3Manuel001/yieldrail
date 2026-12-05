@@ -17,15 +17,7 @@ import {
 
 import { mapSqliteError, type Db } from './db';
 import { ORDER_COLUMNS, toOrder, type OrderRow } from './order.row';
-
-function sameReservation(existing: Order, incoming: Order): boolean {
-  return (
-    existing.investorId === incoming.investorId &&
-    existing.productId === incoming.productId &&
-    existing.kind === incoming.kind &&
-    existing.usdcAmountMinor === incoming.usdcAmountMinor
-  );
-}
+import { sameReservation } from './order.repository.match';
 
 function cleanHash(value: string | undefined): string | undefined | null {
   if (value === undefined) return undefined;
@@ -139,6 +131,7 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     id: string,
     status: OrderStatus,
     patch: UpdateOrderStatusPatch = {},
+    expectedStatus?: OrderStatus,
   ): Result<Order, AppError> {
     const collectTxHash = cleanHash(patch.collectTxHash);
     const mintTxHash = cleanHash(patch.mintTxHash);
@@ -177,7 +170,7 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
           throw new AppError('VALIDATION', 'Order clock returned an invalid date');
         }
 
-        this.db
+        const updateInfo = this.db
           .prepare(
             `UPDATE orders
                 SET status = ?,
@@ -187,7 +180,8 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
                     burn_tx_hash = COALESCE(?, burn_tx_hash),
                     payout_tx_hash = COALESCE(?, payout_tx_hash),
                     updated_at = ?
-              WHERE id = ?`,
+              WHERE id = ?
+                AND status = ?`,
           )
           .run(
             status,
@@ -198,7 +192,11 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
             payoutTxHash ?? null,
             now.toISOString(),
             id,
+            expectedStatus ?? current.status,
           );
+        if (updateInfo.changes === 0) {
+          throw new AppError('CONFLICT', 'Order advanced by another runner');
+        }
 
         const updatedRow = this.findByIdRow(id);
         if (updatedRow === undefined) {

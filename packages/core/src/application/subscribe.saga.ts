@@ -3,105 +3,12 @@ import type { DomainEvent } from '../ports/event-bus.port';
 import { AppError } from '../shared/errors';
 import { err, ok, type Result } from '../shared/result';
 import type { OrderSettledPayload } from './order.events';
-import { publishFailure } from './order.events';
 import type {
   SubscribeOrderDeps,
   SubscribeOrderResult,
 } from './subscribe.order';
-import { fail, refund } from './subscribe.saga.compensation';
-import { legMemo, recordedLeg } from './subscribe.saga.leg';
-
-const USDC = 'USDC';
-const USTBL = 'USTBL';
-
-async function collect(
-  deps: SubscribeOrderDeps,
-  order: Order,
-  wallet: string,
-  resuming: boolean,
-): Promise<Result<Order, AppError>> {
-  const balance = await deps.chain.getBalance(wallet, USDC);
-  if (!balance.ok) return balance;
-  const short = balance.value < order.usdcAmountMinor;
-  if (short && !resuming) {
-    return fail(
-      deps,
-      order,
-      new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC'),
-    );
-  }
-
-  // On a replay the balance may already reflect a collect whose hash was
-  // lost; submitPayment's memo scan decides whether to reuse it.
-  const paid = await deps.chain.submitPayment(
-    wallet,
-    deps.issuerAddress,
-    USDC,
-    order.usdcAmountMinor,
-    legMemo(order.id, 'collect'),
-  );
-  if (!paid.ok) {
-    if (short) {
-      return fail(
-        deps,
-        order,
-        new AppError('INSUFFICIENT_FUNDS', 'Investor has insufficient USDC'),
-      );
-    }
-    return fail(deps, order, paid.error);
-  }
-
-  return deps.orders.updateStatus(order.id, 'COLLECTING', {
-    collectTxHash: paid.value,
-  });
-}
-
-async function mint(
-  deps: SubscribeOrderDeps,
-  order: Order,
-  wallet: string,
-): Promise<Result<Order, AppError>> {
-  if (order.collectTxHash === null) {
-    return err(
-      new AppError('CONFLICT', 'Order is COLLECTING without a collect hash'),
-    );
-  }
-
-  // A prior refund means the USDC is already back with the investor. Minting
-  // now would pay them twice, so finalize the order as REFUNDED instead.
-  const priorRefund = await deps.chain.findPaymentByMemo(
-    deps.issuerAddress,
-    legMemo(order.id, 'refund'),
-  );
-  if (!priorRefund.ok) return priorRefund;
-  if (priorRefund.value !== null) {
-    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
-      refundTxHash: priorRefund.value,
-    });
-    if (!updated.ok) return updated;
-
-    const cause = new AppError(
-      'CONFLICT',
-      'Order was already refunded before minting',
-    );
-    await publishFailure(deps, updated.value, 'REFUNDED', cause);
-    return err(cause);
-  }
-
-  // An issuing account creates its own asset; it needs no trustline balance.
-  const minted = await deps.chain.submitPayment(
-    deps.issuerAddress,
-    wallet,
-    USTBL,
-    order.sharesMinor,
-    legMemo(order.id, 'mint'),
-  );
-  if (!minted.ok) return refund(deps, order, wallet, minted.error);
-
-  return deps.orders.updateStatus(order.id, 'MINTING', {
-    mintTxHash: minted.value,
-  });
-}
+import { collect, mint } from './subscribe.saga.legs';
+import { recordedLeg } from './subscribe.saga.leg';
 
 async function settle(
   deps: SubscribeOrderDeps,
@@ -116,17 +23,17 @@ async function settle(
     return err(new AppError('INTERNAL', 'Clock returned an invalid date'));
   }
 
-  const posted = deps.ledger.postSubscribe({
-    orderId: order.id,
-    investorId: order.investorId,
-    productId: order.productId,
-    usdcAmountMinor: order.usdcAmountMinor,
-    sharesMinor: order.sharesMinor,
-    effectiveDate: now.toISOString().slice(0, 10),
-  });
-  if (!posted.ok) return posted;
+    const posted = deps.ledger.postSubscribe({
+      orderId: order.id,
+      investorId: order.investorId,
+      productId: order.productId,
+      usdcAmountMinor: order.usdcAmountMinor,
+      sharesMinor: order.sharesMinor,
+      effectiveDate: now.toISOString().slice(0, 10),
+    });
+    if (!posted.ok) return posted;
 
-  const settled = deps.orders.updateStatus(order.id, 'SETTLED');
+  const settled = deps.orders.updateStatus(order.id, 'SETTLED', {}, order.status);
   if (!settled.ok) return settled;
 
   const event: DomainEvent<'order.settled', OrderSettledPayload> = {

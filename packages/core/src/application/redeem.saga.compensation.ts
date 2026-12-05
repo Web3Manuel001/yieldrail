@@ -3,6 +3,7 @@ import { AppError } from '../shared/errors';
 import { err, type Result } from '../shared/result';
 import { publishFailure, publishReconBreak } from './order.events';
 import type { RedeemOrderDeps } from './redeem.order';
+import { resolveLegErrorOutcome } from './leg-outcome';
 import { legMemo } from './subscribe.saga.leg';
 
 const USTBL = 'USTBL';
@@ -13,7 +14,7 @@ export async function fail(
   order: Order,
   cause: AppError,
 ): Promise<Result<Order, AppError>> {
-  const failed = deps.orders.updateStatus(order.id, 'FAILED');
+  const failed = deps.orders.updateStatus(order.id, 'FAILED', {}, order.status);
   if (!failed.ok) return failed;
 
   await publishFailure(deps, failed.value, 'FAILED', cause);
@@ -30,7 +31,7 @@ export async function returnUstbl(
   wallet: string,
   cause: AppError,
 ): Promise<Result<Order, AppError>> {
-  const returned = await deps.chain.submitPayment(
+  const submitted = await deps.chain.submitPayment(
     deps.issuerAddress,
     wallet,
     USTBL,
@@ -38,25 +39,72 @@ export async function returnUstbl(
     legMemo(order.id, 'return'),
   );
 
-  if (returned.ok) {
+  if (submitted.ok) {
     const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
-      refundTxHash: returned.value,
-    });
+      refundTxHash: submitted.value,
+    }, order.status);
     if (!updated.ok) return updated;
 
     await publishFailure(deps, updated.value, 'REFUNDED', cause);
     return err(cause);
   }
 
-  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE');
+  const outcome = await resolveLegErrorOutcome(
+    {
+      chain: deps.chain,
+      source: deps.issuerAddress,
+      memo: legMemo(order.id, 'return'),
+      expect: {
+        counterparty: wallet,
+        asset: USTBL,
+        amount: order.sharesMinor,
+      },
+      recordedTxHash: order.refundTxHash,
+    },
+    submitted.error,
+  );
+  if (!outcome.ok) return outcome;
+
+  if (outcome.value === 'found') {
+    const found = await deps.chain.findPaymentByMemo(
+      deps.issuerAddress,
+      legMemo(order.id, 'return'),
+      {
+        counterparty: wallet,
+        asset: USTBL,
+        amount: order.sharesMinor,
+      },
+    );
+    if (!found.ok) return found;
+    if (found.value !== null) {
+      const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+        refundTxHash: found.value,
+      }, order.status);
+      if (!updated.ok) return updated;
+
+      await publishFailure(deps, updated.value, 'REFUNDED', cause);
+      return err(cause);
+    }
+    return err(
+      new AppError('CHAIN', 'Return lookup changed unexpectedly', submitted.error),
+    );
+  }
+
+  if (outcome.value === 'unknown') {
+    return err(
+      new AppError('CONFLICT', 'Return outcome is unknown; order is resumable'),
+    );
+  }
+
+  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE', {}, order.status);
   if (!suspended.ok) return suspended;
 
-  await publishReconBreak(deps, suspended.value, returned.error);
+  await publishReconBreak(deps, suspended.value, submitted.error);
   return err(
     new AppError(
       'CHAIN',
       'Payout failed and the USTBL return could not be submitted',
-      returned.error,
+      submitted.error,
     ),
   );
 }

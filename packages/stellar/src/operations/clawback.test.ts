@@ -3,12 +3,13 @@ import { AppError, parseUnits, type Result } from '@yieldrail/core';
 import { describe, expect, it } from 'vitest';
 
 import { TESTNET_NETWORK_PASSPHRASE } from '../client';
-import type { HorizonGateway, HorizonTransactionRecord } from '../gateway';
+import type { HorizonGateway, HorizonOperationRecord, HorizonTransactionRecord } from '../gateway';
 import { clawback } from './clawback';
 
 interface Recorded extends HorizonTransactionRecord {
   readonly successful: boolean;
   readonly source_account: string;
+  readonly operations: HorizonOperationRecord[];
 }
 
 function memoFields(transaction: Transaction): {
@@ -34,16 +35,26 @@ function createGateway() {
     submitTransaction: async (transaction) => {
       submitted.push(transaction);
       const hash = `hash-${submitted.length}`;
+      const operation = transaction.operations[0] as Operation.Clawback;
       records.push({
         hash,
         successful: true,
         source_account: transaction.source,
+        operations: [{
+          type: 'clawback',
+          from: operation.from,
+          asset_code: operation.asset.code,
+          asset_issuer: operation.asset.issuer,
+          amount: operation.amount,
+        }],
         ...memoFields(transaction),
       });
       return { hash };
     },
     getAccountTransactions: async (account) =>
       records.filter((record) => record.source_account === account),
+    getTransactionOperations: async (hash) =>
+      records.find((record) => record.hash === hash)?.operations ?? [],
   };
 
   return { gateway, submitted, records };

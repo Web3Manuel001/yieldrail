@@ -83,6 +83,11 @@ export async function submitPayment(
       gateway,
       input.source,
       memo,
+      {
+        counterparty: input.destination,
+        asset: input.assetCode,
+        amount: input.amount,
+      },
     );
     if (!existing.ok) return existing;
     if (existing.value !== null) {

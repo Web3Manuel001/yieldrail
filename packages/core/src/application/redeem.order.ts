@@ -110,12 +110,7 @@ export class RedeemOrder {
 
     const order = reserved.value.order;
     if (!reserved.value.created) {
-      if (order.status === 'SETTLED') return ok({ order });
-      if (isTerminalStatus(order.status)) {
-        return err(
-          new AppError('CONFLICT', `Order already finished as ${order.status}`),
-        );
-      }
+      if (isTerminalStatus(order.status)) return ok({ order });
     }
 
     return runRedeemSaga(

@@ -9,8 +9,8 @@ import {
   type AccountBalance,
   type GeneratedKeypair,
   type HorizonGateway,
-  type HorizonMemoFields,
   type HorizonTransactionRecord,
+  type HorizonOperationRecord,
 } from '@yieldrail/stellar';
 import type { FastifyInstance } from 'fastify';
 
@@ -21,9 +21,16 @@ import {
   type ContainerOptions,
 } from '../container';
 import { InMemoryEventBus } from '../in-memory-event-bus';
+import {
+  memoFields,
+  notFound,
+  operationFromTransaction,
+  type SubmittedTx,
+} from './harness.chain';
 
 export const NOW = new Date('2026-11-22T09:00:00.000Z');
-export type SubmittedTx = Parameters<HorizonGateway['submitTransaction']>[0];
+
+export type { SubmittedTx };
 
 export interface SeedTransactionInput {
   readonly hash: string;
@@ -32,6 +39,8 @@ export interface SeedTransactionInput {
   readonly successful?: boolean;
   /** Seed a record with no outcome, which the status lookup reports as pending. */
   readonly pending?: boolean;
+  /** Optional operation fields for destination/asset/amount verification. */
+  readonly operation?: HorizonOperationRecord;
 }
 
 export interface HarnessOptions extends Partial<ContainerOptions> {
@@ -39,6 +48,13 @@ export interface HarnessOptions extends Partial<ContainerOptions> {
   readonly failSubmit?: (transaction: SubmittedTx, index: number) => boolean;
   /** Make a balance read throw for this account (chain outage simulation). */
   readonly failLoadAccount?: (publicKey: string) => boolean;
+  /**
+   * Accept a transaction on chain but throw before returning its hash,
+   * simulating a transport timeout after acceptance. The record is stored
+   * without a result: the node holds the transaction but it is not applied
+   * yet, so no outcome is observable to the caller.
+   */
+  readonly timeoutAfterAccept?: (transaction: SubmittedTx, index: number) => boolean;
 }
 
 export interface Harness {
@@ -46,6 +62,7 @@ export interface Harness {
   container: ApiContainer;
   eventBus: InMemoryEventBus;
   submitted: SubmittedTx[];
+  gateway: HorizonGateway;
   issuer: GeneratedKeypair;
   investor: GeneratedKeypair;
   setBalance(account: string, asset: string, amount: bigint): void;
@@ -75,30 +92,8 @@ export function keypair(): GeneratedKeypair {
   return generated.value;
 }
 
-function memoFields(
-  transaction: SubmittedTx,
-): HorizonMemoFields | { memo_type: 'none' } {
-  const memo = transaction.memo;
-  if (memo.type === 'none') return { memo_type: 'none' };
-  if (memo.type === 'hash' || memo.type === 'return') {
-    return {
-      memo_type: memo.type,
-      memo: Buffer.from(memo.value as Buffer).toString('base64'),
-    };
-  }
-  return { memo_type: memo.type, memo: String(memo.value) };
-}
-
-function notFound(hash: string): Error {
-  const error = new Error(`transaction not found: ${hash}`) as Error & {
-    response: { status: number };
-  };
-  error.response = { status: 404 };
-  return error;
-}
-
 export function createHarness(options: HarnessOptions = {}): Harness {
-  const { failSubmit, failLoadAccount, ...containerOptions } = options;
+  const { failSubmit, failLoadAccount, timeoutAfterAccept, ...containerOptions } = options;
   const issuer = keypair();
   const investor = keypair();
   const eventBus = new InMemoryEventBus();
@@ -127,17 +122,23 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     },
     submitTransaction: async (transaction) => {
       submitted.push(transaction);
-      if (failSubmit?.(transaction, submitted.length) === true) {
+      const index = submitted.length;
+      if (failSubmit?.(transaction, index) === true) {
         throw new Error('horizon rejected the transaction');
       }
 
-      const hash = `tx-${submitted.length}`;
+      const hash = `tx-${index}`;
+      const timedOut = timeoutAfterAccept?.(transaction, index) === true;
       chainRecords.push({
         hash,
-        successful: true,
+        ...(timedOut ? {} : { successful: true }),
         source_account: transaction.source,
+        operations: operationFromTransaction(transaction),
         ...memoFields(transaction),
       });
+      if (timedOut) {
+        throw new Error('transport timeout after acceptance');
+      }
       return { hash };
     },
     getTransaction: async (hash) => {
@@ -153,6 +154,11 @@ export function createHarness(options: HarnessOptions = {}): Harness {
         query?.order === 'asc' ? matching : [...matching].reverse();
       const limit = query?.limit;
       return limit === undefined ? ordered : ordered.slice(0, limit);
+    },
+    getTransactionOperations: async (hash) => {
+      const record = chainRecords.find((candidate) => candidate.hash === hash);
+      if (record === undefined) throw notFound(hash);
+      return record.operations ?? [];
     },
   };
 
@@ -180,6 +186,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     container: created.value,
     eventBus,
     submitted,
+    gateway,
     issuer,
     investor,
     setBalance(account, asset, amount) {
@@ -198,6 +205,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
         hash: input.hash,
         source_account: input.source,
         ...outcome,
+        ...(input.operation === undefined
+          ? {}
+          : { operations: [input.operation] }),
         ...fields,
       });
     },
