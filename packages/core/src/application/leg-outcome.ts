@@ -23,6 +23,12 @@ interface LegErrorContext {
  * state. A VALIDATION error is pre-submit and safe to compensate. A CHAIN
  * error only authorises compensation when the recorded transaction is
  * independently confirmed failed; otherwise the outcome is unknown.
+ *
+ * Adapter contract: a `VALIDATION` error MUST mean the transaction was
+ * rejected before submission reached the network. The whole `pre-submit`
+ * branch — and every compensation keyed to it — rests on that guarantee;
+ * an adapter that reports VALIDATION for an accepted-but-rejected tx would
+ * authorise a refund against money that may have moved.
  */
 export async function resolveLegErrorOutcome(
   context: LegErrorContext,
