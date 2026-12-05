@@ -140,6 +140,8 @@ export async function mint(
     legMemo(order.id, 'mint'),
   );
   if (!minted.ok) {
+    // Never compensate on an unknown outcome: a refund is only safe when the
+    // chain proves no USTBL moved. Everything else stays resumable.
     const outcome = await resolveLegErrorOutcome(
       {
         chain: deps.chain,
@@ -154,13 +156,18 @@ export async function mint(
       },
       minted.error,
     );
-    if (!outcome.ok) return outcome;
-    if (outcome.value === 'unknown') {
+    if (!outcome.ok) {
+      // (b) A chain lookup failed: outcome unknown, do NOT refund.
       return err(
-        new AppError('CONFLICT', 'Mint outcome is unknown; order is resumable'),
+        new AppError(
+          'CONFLICT',
+          'mint outcome unknown; order remains resumable',
+          outcome.error,
+        ),
       );
     }
     if (outcome.value === 'found') {
+      // (c) The mint DID land: record its hash and carry on.
       const found = await deps.chain.findPaymentByMemo(
         deps.issuerAddress,
         legMemo(order.id, 'mint'),
@@ -170,7 +177,15 @@ export async function mint(
           amount: order.sharesMinor,
         },
       );
-      if (!found.ok) return found;
+      if (!found.ok) {
+        return err(
+          new AppError(
+            'CONFLICT',
+            'mint outcome unknown; order remains resumable',
+            found.error,
+          ),
+        );
+      }
       if (found.value !== null) {
         return deps.orders.updateStatus(order.id, 'MINTING', {
           mintTxHash: found.value,
@@ -180,7 +195,22 @@ export async function mint(
         new AppError('CHAIN', 'Mint lookup changed unexpectedly', minted.error),
       );
     }
-    return refund(deps, order, wallet, minted.error);
+    if (
+      outcome.value === 'pre-submit' ||
+      outcome.value === 'confirmed-failed'
+    ) {
+      // (d) Pre-submit: nothing moved. Confirmed-failed: the recorded tx is
+      // proven failed, so no USTBL landed and the refund cannot double-pay.
+      return refund(deps, order, wallet, minted.error);
+    }
+    // (e) CHAIN or any other code with no match on chain: unknown, no refund.
+    return err(
+      new AppError(
+        'CONFLICT',
+        'mint outcome unknown; order remains resumable',
+        minted.error,
+      ),
+    );
   }
 
   return deps.orders.updateStatus(order.id, 'MINTING', {
