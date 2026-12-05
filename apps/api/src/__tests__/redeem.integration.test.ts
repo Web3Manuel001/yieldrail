@@ -119,6 +119,34 @@ describe('redeem order API', () => {
     ]);
   });
 
+  it('leaves the redemption resumable when the clawback outcome is unknown', async () => {
+    // Onboarding + subscribe = 3 submissions, so the clawback is #4.
+    const h = start({ timeoutAfterAccept: (_transaction, index) => index === 4 });
+    await subscribed(h);
+
+    const response = await postRedeem(h, 'idem-clawback-timeout', '40');
+    expect(response.statusCode).toBe(409);
+
+    const stored = h.container.orderRepository.findByIdempotencyKey(
+      'idem-clawback-timeout',
+    );
+    if (!stored.ok) throw stored.error;
+    if (stored.value === null) throw new Error('redeem order was not reserved');
+
+    // The clawback may have landed, so nothing may terminate the order:
+    // not FAILED, no payout, no USTBL return.
+    expect(stored.value.status).toBe('PENDING');
+    expect(stored.value.burnTxHash).toBeNull();
+    expect(stored.value.payoutTxHash).toBeNull();
+    expect(stored.value.refundTxHash).toBeNull();
+    // Onboarding, subscribe collect + mint, and the timed-out clawback only.
+    expect(h.submitted).toHaveLength(4);
+    expect(eventTypes(h)).toEqual([
+      'investor.kyc.approved',
+      'order.settled',
+    ]);
+  });
+
   it('fails the redemption when the clawback is confirmed failed', async () => {
     // Onboarding + subscribe = 3 submissions, so the clawback retry from
     // BURNING is #4.

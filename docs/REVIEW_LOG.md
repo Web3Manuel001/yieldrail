@@ -632,3 +632,45 @@ The pre-submit `short && !resuming` check *before* submission is unchanged — n
 ### Branch hygiene disclosure
 
 The two commits were accidentally made on local `main` (this session started there because the Phase 0 branch had been squash-merged and `main` pulled). Before any push of `main`, both were moved intact to `task/collect-unknown-outcome` and `main` was reset to `origin/main` (`abb200e`). `main` was never pushed to.
+
+---
+
+## Phase 0 item 3 — `burn()` lookup failure returns CONFLICT, never a terminal state (`task/next`)
+
+Agent: complete — awaiting reviewer verdict. On `task/next` (= `origin/main` at `496f98b`, the squash-merge of item 2). TESTNET ONLY.
+
+**Starting state.** Unlike `mint()` (item 1) and `collect()` (item 2), Phase 0 had already routed `burn()`'s `!clawed.ok` through `resolveLegErrorOutcome` with exactly the specified parameters — source = issuer, memo `${id}:burn`, expectation counterparty wallet / USTBL / shares, `recordedTxHash = order.burnTxHash`. One arm diverged from the contract: **`!outcome.ok` propagated the raw error** (`return outcome`), so a failed memo scan surfaced as `CHAIN`/502 instead of `CONFLICT`/409.
+
+**The fix** — one wrap in `packages/core/src/application/redeem.saga.legs.ts`:
+
+| Case | Result |
+|---|---|
+| `!outcome.ok` (lookup itself failed) | `CONFLICT` 409, cause chained, **no terminal state** |
+| `'unknown'` | `CONFLICT` 409, no terminal state (unchanged) |
+| `'found'` | record `burnTxHash` with `order.status` CAS (unchanged) |
+| `'pre-submit'` \| `'confirmed-failed'` | `fail(...)` (unchanged) |
+
+**Invariant: a failed chain lookup is an unknown outcome — the order stays resumable, never terminal.**
+
+**Tests (+3).**
+
+1. *Integration* (`redeem.integration.test.ts`): clawback `timeoutAfterAccept` (#4), memo scan finds nothing → 409, order stays `PENDING`, `burnTxHash`/`payoutTxHash`/`refundTxHash` all null, 4 submissions (no payout, no return), no `order.failed`. **Honest note:** this scenario lands in `'unknown'`, which Phase 0 already mapped to `CONFLICT`, so the test passes on the pre-fix code — it pins the contract you specified. It fails under your named mutation (below).
+2. *Unit* (`redeem.saga.test.ts`, new file, mirrors `subscribe.saga.test.ts`): outcome scan itself fails → `CONFLICT` with the exact message, one clawback attempt, zero status changes, no refund. This is the arm the fix changes.
+3. *Unit*: clawback found on chain despite the error → `BURNING` with the hash, no refund.
+
+**Mutations (both verified, tree restored and re-verified green):**
+
+- *Bare fail* (your mutation): `if (!clawed.ok) return fail(...)` — integration test fails `expected 502 to be 409`, only that test fails.
+- *Revert the fix*: `if (!outcome.ok) return outcome` — unit test fails `expected 'CHAIN' to be 'CONFLICT'`, only that test fails.
+
+**Disclosures (same class, not in scope — say the word):**
+
+- `burn()`'s found-branch re-scan (`if (!found.ok) return found`) still propagates the raw error. `mint()` wraps both sites (item 1); `burn()`/`payout()` do not.
+- `payout()`'s `!outcome.ok` has the identical `return outcome` gap → a failed payout memo scan is 502, not 409.
+- Prettier not run repo-wide (no config; flags crown jewels) — not the project standard here.
+
+### Verification
+
+- `pnpm typecheck`: 8/8 workspace projects green; safety flags on, none weakened.
+- `pnpm test`: **44 files / 233 tests pass** (was 43/230 after item 2).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; every money operation idempotent; ledger balanced.
