@@ -57,7 +57,7 @@ Parallel/duplicate port interfaces are forbidden — extend the existing port.
 
 ## STRUCTURE (hexagonal — unchanged)
 packages/core = domain + application: zero I/O, Result-based, imports no adapter/framework.
-Adapters implement ports. apps/api/src/container.ts is the ONLY composition root.
+Adapters implement ports. apps/api/src/container/ is the ONLY composition root.
 apps/web talks HTTP only — never imports @yieldrail/core.
 One responsibility per file, HARD CAP 250 lines, one use-case per file.
 Cross-module imports only via public barrels. Colocated *.test.ts.

@@ -2,7 +2,7 @@ import { AppError } from '../shared/errors';
 import { err, type Result } from '../shared/result';
 import { makeEligibility, type Eligibility } from './eligibility';
 import type { Investor } from './investor';
-import type { KycVerification } from './kyc.port';
+import type { KycVerification } from '../ports/kyc.port';
 import { isJurisdictionAllowed, type EligibilityPolicy } from './policy';
 
 /**
