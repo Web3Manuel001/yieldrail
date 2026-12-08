@@ -22,6 +22,8 @@ export type {
   HorizonGateway,
   HorizonOperationRecord,
   HorizonTransactionRecord,
+  LiquidityPoolRecord,
+  LiquidityPoolReserve,
   SubmittedTransaction,
 } from './gateway';
 export { HorizonServerGateway } from './horizon-server.gateway';
@@ -58,6 +60,16 @@ export {
   type GetBalanceInput,
 } from './operations/get-balance';
 export {
+  liquidityPoolDeposit,
+  type LiquidityPoolDepositInput,
+  type LiquidityPoolDepositResult,
+} from './operations/liquidity-pool-deposit';
+export {
+  liquidityPoolWithdraw,
+  type LiquidityPoolWithdrawInput,
+  type LiquidityPoolWithdrawResult,
+} from './operations/liquidity-pool-withdraw';
+export {
   getTransactionStatus,
 } from './operations/get-transaction-status';
 export {
@@ -66,6 +78,11 @@ export {
   memoValueForHorizon,
   type HorizonMemoFields,
 } from './operations/memo';
+export {
+  findSuccessfulPoolTxByMemo,
+  type PoolMemoExpectation,
+  type PoolOpType,
+} from './operations/find-pool-tx-by-memo';
 export {
   StellarChainAdapter,
   type StellarChainAdapterConfig,

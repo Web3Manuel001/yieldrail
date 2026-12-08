@@ -7,10 +7,13 @@
     "fund-accounts": "tsx fund-accounts.ts",
     "issue-assets": "tsx issue-assets.ts",
     "seed:demo": "tsx seed-demo.ts",
+    "demo:activity": "tsx demo-activity.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "15.1.0",
     "@yieldrail/core": "workspace:*",
+    "@yieldrail/provider-stellar-amm": "workspace:*",
     "@yieldrail/stellar": "workspace:*"
   },
   "devDependencies": {

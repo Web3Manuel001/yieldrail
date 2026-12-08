@@ -16,6 +16,7 @@ import {
   type NavPort,
   type OrderRepositoryPort,
   type PolicyPort,
+  type ProviderRegistry,
   type Result,
   type SweepRuleRepositoryPort,
 } from '@yieldrail/core';
@@ -55,6 +56,8 @@ export interface ApiContainer {
   readonly ledger: LedgerPort;
   readonly nav: NavPort;
   readonly products: readonly string[];
+  /** Yield providers enabled by config (ENABLED_PROVIDERS). */
+  readonly providerRegistry: ProviderRegistry;
   readonly eventBus: EventBusPort;
   readonly clock: ClockPort;
   /** Latest sweep tick snapshot (in-memory, non-durable). */
@@ -99,7 +102,7 @@ export function createContainer(
 
   const providers = buildProviders(options, env, clock);
   if (!providers.ok) return fail(providers.error);
-  const { nav, policy, kyc } = providers.value;
+  const { nav, policy, kyc, providerRegistry } = providers.value;
 
   const subscribeOrder = new SubscribeOrder({
     orders,
@@ -154,6 +157,7 @@ export function createContainer(
     ledger,
     nav,
     products: options.products ?? DEMO_PRODUCT_IDS,
+    providerRegistry,
     eventBus,
     clock,
     sweepTicks: createSweepTickStore(),
