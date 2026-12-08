@@ -102,7 +102,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-payout-timeout', '40');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-payout-timeout',
     );
     if (!stored.ok) throw stored.error;
@@ -127,7 +127,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-clawback-timeout', '40');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-clawback-timeout',
     );
     if (!stored.ok) throw stored.error;
@@ -153,7 +153,7 @@ describe('redeem order API', () => {
     const h = start({ failSubmit: (_transaction, index) => index === 4 });
     await subscribed(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-burn-fail', {
+    const reserved = await h.container.orderRepository.reserve('idem-burn-fail', {
       kind: 'redeem',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -164,7 +164,7 @@ describe('redeem order API', () => {
     });
     if (!reserved.ok) throw reserved.error;
     const orderId = reserved.value.order.id;
-    const burning = h.container.orderRepository.updateStatus(
+    const burning = await h.container.orderRepository.updateStatus(
       orderId,
       'BURNING',
       { burnTxHash: 'burn-tx' },
@@ -187,7 +187,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-burn-fail', '40');
     expect(response.statusCode).toBe(502);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-burn-fail',
     );
     if (!stored.ok) throw stored.error;
@@ -209,7 +209,7 @@ describe('redeem order API', () => {
     const h = start({ failSubmit: (_transaction, index) => index === 4 });
     await subscribed(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-payout-fail', {
+    const reserved = await h.container.orderRepository.reserve('idem-payout-fail', {
       kind: 'redeem',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -220,13 +220,13 @@ describe('redeem order API', () => {
     });
     if (!reserved.ok) throw reserved.error;
     const orderId = reserved.value.order.id;
-    const burning = h.container.orderRepository.updateStatus(
+    const burning = await h.container.orderRepository.updateStatus(
       orderId,
       'BURNING',
       { burnTxHash: 'burn-tx' },
     );
     if (!burning.ok) throw burning.error;
-    const paying = h.container.orderRepository.updateStatus(
+    const paying = await h.container.orderRepository.updateStatus(
       orderId,
       'PAYING',
       { payoutTxHash: 'payout-tx' },
@@ -262,7 +262,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-payout-fail', '40');
     expect(response.statusCode).toBe(502);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-payout-fail',
     );
     if (!stored.ok) throw stored.error;
@@ -285,7 +285,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-no-shares', '40');
     expect(response.statusCode).toBe(422);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-no-shares',
     );
     if (!stored.ok) throw stored.error;
@@ -302,7 +302,7 @@ describe('redeem order API', () => {
     const h = start();
     await subscribed(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-burn-crash', {
+    const reserved = await h.container.orderRepository.reserve('idem-burn-crash', {
       kind: 'redeem',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -344,7 +344,7 @@ describe('redeem order API', () => {
     await subscribed(h);
 
     // The investor holds exactly the shares being redeemed.
-    const position = h.container.orderRepository.reserve(
+    const position = await h.container.orderRepository.reserve(
       'idem-burn-pending',
       {
         kind: 'redeem',
@@ -393,7 +393,7 @@ describe('redeem order API', () => {
     const h = start();
     await subscribed(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-return-guard', {
+    const reserved = await h.container.orderRepository.reserve('idem-return-guard', {
       kind: 'redeem',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -405,7 +405,7 @@ describe('redeem order API', () => {
     if (!reserved.ok) throw reserved.error;
 
     const orderId = reserved.value.order.id;
-    const burning = h.container.orderRepository.updateStatus(
+    const burning = await h.container.orderRepository.updateStatus(
       orderId,
       'BURNING',
       { burnTxHash: 'burn-tx' },
@@ -429,7 +429,7 @@ describe('redeem order API', () => {
     const response = await postRedeem(h, 'idem-return-guard', '40');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-return-guard',
     );
     if (!stored.ok) throw stored.error;

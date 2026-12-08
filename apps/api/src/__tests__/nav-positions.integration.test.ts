@@ -185,7 +185,7 @@ describe('NAV and positions API', () => {
 
     // The harness configures one investor signer, so a second wallet cannot
     // collect on chain; seed its position through the ledger port directly.
-    const seeded = h.container.ledger.postSubscribe({
+    const seeded = await h.container.ledger.postSubscribe({
       orderId: 'seed-inv-002',
       investorId: 'inv-002',
       productId: PRODUCT_ID,

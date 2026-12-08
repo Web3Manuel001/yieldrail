@@ -16,7 +16,7 @@ export async function burn(
   // clawback may already have landed with a lost hash, so the memo scan has to
   // win over a position check the ledger has not caught up with yet.
   if (!resuming) {
-    const position = deps.ledger.getPosition(order.investorId, USTBL);
+    const position = await deps.ledger.getPosition(order.investorId, USTBL);
     if (!position.ok) return position;
     if (position.value < order.sharesMinor) {
       return fail(
@@ -84,7 +84,7 @@ export async function burn(
         );
       }
       if (found.value !== null) {
-        return deps.orders.updateStatus(order.id, 'BURNING', {
+        return await deps.orders.updateStatus(order.id, 'BURNING', {
           burnTxHash: found.value,
         }, order.status);
       }
@@ -95,7 +95,7 @@ export async function burn(
     return fail(deps, order, clawed.error);
   }
 
-  return deps.orders.updateStatus(order.id, 'BURNING', {
+  return await deps.orders.updateStatus(order.id, 'BURNING', {
     burnTxHash: clawed.value,
   }, order.status);
 }
@@ -169,7 +169,7 @@ export async function payout(
         );
       }
       if (found.value !== null) {
-        return deps.orders.updateStatus(order.id, 'PAYING', {
+        return await deps.orders.updateStatus(order.id, 'PAYING', {
           payoutTxHash: found.value,
         }, order.status);
       }
@@ -180,7 +180,7 @@ export async function payout(
     return returnUstbl(deps, order, wallet, paid.error);
   }
 
-  return deps.orders.updateStatus(order.id, 'PAYING', {
+  return await deps.orders.updateStatus(order.id, 'PAYING', {
     payoutTxHash: paid.value,
   }, order.status);
 }

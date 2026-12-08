@@ -57,7 +57,7 @@ export class RedeemOrder {
       return err(new AppError('VALIDATION', 'Share amount must be positive'));
     }
 
-    const investorResult = this.deps.investorLookup.findById(input.investorId);
+    const investorResult = await this.deps.investorLookup.findById(input.investorId);
     if (!investorResult.ok) return investorResult;
     if (investorResult.value === null) {
       return err(
@@ -66,7 +66,7 @@ export class RedeemOrder {
     }
     const investor = investorResult.value;
 
-    const eligibility = this.deps.investors.findEligibility(
+    const eligibility = await this.deps.investors.findEligibility(
       investor.id,
       input.productId,
     );
@@ -80,7 +80,7 @@ export class RedeemOrder {
       );
     }
 
-    const navResult = this.deps.nav.getNav(input.productId);
+    const navResult = await this.deps.nav.getNav(input.productId);
     if (!navResult.ok) return navResult;
     if (navResult.value <= 0n) {
       return err(new AppError('INTERNAL', 'NAV must be positive'));
@@ -97,7 +97,7 @@ export class RedeemOrder {
       );
     }
 
-    const reserved = this.deps.orders.reserve(input.idempotencyKey, {
+    const reserved = await this.deps.orders.reserve(input.idempotencyKey, {
       kind: 'redeem',
       investorId: investor.id,
       productId: input.productId,

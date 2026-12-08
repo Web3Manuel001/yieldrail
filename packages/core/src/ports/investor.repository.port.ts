@@ -13,12 +13,12 @@ export interface InvestorRepositoryPort {
   findEligibility(
     investorId: string,
     productId: string,
-  ): Result<StoredEligibility | null, AppError>;
+  ): Promise<Result<StoredEligibility | null, AppError>>;
 
   /** Persist the investor and eligibility atomically after chain authorization. */
   saveOnboarded(
     investor: Investor,
     eligibility: Eligibility,
     authorizationTxHash: string,
-  ): Result<void, AppError>;
+  ): Promise<Result<void, AppError>>;
 }

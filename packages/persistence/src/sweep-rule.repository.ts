@@ -62,7 +62,9 @@ export class SqliteSweepRuleRepository implements SweepRuleRepositoryPort {
     this.generateId = options.generateId ?? randomUUID;
   }
 
-  save(input: SaveSweepRuleInput): Result<SweepRule, AppError> {
+  async save(
+    input: SaveSweepRuleInput,
+  ): Promise<Result<SweepRule, AppError>> {
     try {
       const save = this.db.transaction((): Result<SweepRule, AppError> => {
         const existing = this.db
@@ -106,7 +108,9 @@ export class SqliteSweepRuleRepository implements SweepRuleRepositoryPort {
     }
   }
 
-  listByInvestor(investorId: string): Result<SweepRule[], AppError> {
+  async listByInvestor(
+    investorId: string,
+  ): Promise<Result<SweepRule[], AppError>> {
     try {
       const rows = this.db
         .prepare(
@@ -121,7 +125,7 @@ export class SqliteSweepRuleRepository implements SweepRuleRepositoryPort {
     }
   }
 
-  list(): Result<SweepRule[], AppError> {
+  async list(): Promise<Result<SweepRule[], AppError>> {
     try {
       const rows = this.db
         .prepare(

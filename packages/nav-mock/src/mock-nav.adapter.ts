@@ -20,7 +20,7 @@ export function createMockNavAdapter(options: MockNavOptions = {}): NavPort {
   const navScaled = options.navScaled ?? STROOPS_PER_UNIT;
 
   return {
-    getNav(productId: string): Result<bigint, AppError> {
+    async getNav(productId: string): Promise<Result<bigint, AppError>> {
       const id = productId.trim();
       if (id === '') {
         return err(new AppError('VALIDATION', 'Product id is required'));

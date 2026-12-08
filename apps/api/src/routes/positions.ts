@@ -25,7 +25,7 @@ export function registerPositionRoutes(
       });
     }
 
-    const investor = container.investors.findById(query.data.investorId);
+    const investor = await container.investors.findById(query.data.investorId);
     if (!investor.ok) return sendError(reply, investor.error);
     if (investor.value === null) {
       return sendError(
@@ -34,7 +34,7 @@ export function registerPositionRoutes(
       );
     }
 
-    const positions = readPositions(
+    const positions = await readPositions(
       {
         ledger: container.ledger,
         nav: container.nav,

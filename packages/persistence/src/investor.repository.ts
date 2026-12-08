@@ -57,7 +57,9 @@ export class SqliteInvestorRepository
 {
   constructor(private readonly db: Db) {}
 
-  findById(investorId: string): Result<Investor | null, AppError> {
+  async findById(
+    investorId: string,
+  ): Promise<Result<Investor | null, AppError>> {
     try {
       const row = this.db
         .prepare(
@@ -78,10 +80,10 @@ export class SqliteInvestorRepository
     }
   }
 
-  findEligibility(
+  async findEligibility(
     investorId: string,
     productId: string,
-  ): Result<StoredEligibility | null, AppError> {
+  ): Promise<Result<StoredEligibility | null, AppError>> {
     try {
       const row = this.db
         .prepare(
@@ -98,11 +100,11 @@ export class SqliteInvestorRepository
     }
   }
 
-  saveOnboarded(
+  async saveOnboarded(
     investor: Investor,
     eligibility: Eligibility,
     authorizationTxHash: string,
-  ): Result<void, AppError> {
+  ): Promise<Result<void, AppError>> {
     if (
       eligibility.investorId !== investor.id ||
       eligibility.walletAddress !== investor.walletAddress ||

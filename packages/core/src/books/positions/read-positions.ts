@@ -18,20 +18,20 @@ export interface PositionDto {
  * It reports shares and value only — the investor's net-contributions
  * account is never presented as spendable cash.
  */
-export function readPositions(
+export async function readPositions(
   deps: {
     readonly ledger: Pick<LedgerPort, 'getPosition'>;
     readonly nav: Pick<NavPort, 'getNav'>;
     readonly products: readonly string[];
   },
   investorId: string,
-): Result<PositionDto[], AppError> {
+): Promise<Result<PositionDto[], AppError>> {
   const positions: PositionDto[] = [];
   for (const productId of deps.products) {
-    const shares = deps.ledger.getPosition(investorId, productId);
+    const shares = await deps.ledger.getPosition(investorId, productId);
     if (!shares.ok) return shares;
 
-    const nav = deps.nav.getNav(productId);
+    const nav = await deps.nav.getNav(productId);
     if (!nav.ok) return nav;
 
     const { value, remainder } = valueAtNav(shares.value, nav.value);

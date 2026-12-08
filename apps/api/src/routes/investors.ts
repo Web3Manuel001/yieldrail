@@ -60,7 +60,7 @@ export function registerInvestorRoutes(
       });
     }
 
-    const result = container.investors.findEligibility(
+    const result = await container.investors.findEligibility(
       params.data.id,
       query.data.productId,
     );

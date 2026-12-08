@@ -29,7 +29,7 @@ describe('subscribe order failure paths', () => {
     await onboard(h);
     fund(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-mint-fail', {
+    const reserved = await h.container.orderRepository.reserve('idem-mint-fail', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -40,7 +40,7 @@ describe('subscribe order failure paths', () => {
     });
     if (!reserved.ok) throw reserved.error;
     const orderId = reserved.value.order.id;
-    const collecting = h.container.orderRepository.updateStatus(
+    const collecting = await h.container.orderRepository.updateStatus(
       orderId,
       'COLLECTING',
       { collectTxHash: 'collect-tx' },
@@ -72,7 +72,7 @@ describe('subscribe order failure paths', () => {
         amount: '100',
       },
     });
-    const minting = h.container.orderRepository.updateStatus(
+    const minting = await h.container.orderRepository.updateStatus(
       orderId,
       'MINTING',
       { mintTxHash: 'mint-tx' },
@@ -81,7 +81,7 @@ describe('subscribe order failure paths', () => {
 
     const response = await postOrder(h, 'idem-mint-fail');
     expect(response.statusCode).toBe(502);
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-mint-fail',
     );
     if (!stored.ok) throw stored.error;
@@ -109,7 +109,7 @@ describe('subscribe order failure paths', () => {
     await onboard(h);
     h.setBalance(h.investor.publicKey, 'USDC', parseUnits('99'));
 
-    const reserved = h.container.orderRepository.reserve('idem-short-resume', {
+    const reserved = await h.container.orderRepository.reserve('idem-short-resume', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -123,7 +123,7 @@ describe('subscribe order failure paths', () => {
     const response = await postOrder(h, 'idem-short-resume');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-short-resume',
     );
     if (!stored.ok) throw stored.error;
@@ -149,7 +149,7 @@ describe('subscribe order failure paths', () => {
     const response = await postOrder(h, 'idem-mint-timeout');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-mint-timeout',
     );
     if (!stored.ok) throw stored.error;
@@ -171,7 +171,7 @@ describe('subscribe order failure paths', () => {
     const response = await postOrder(h, 'idem-suspense');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-suspense',
     );
     if (!stored.ok) throw stored.error;
@@ -190,7 +190,7 @@ describe('subscribe order failure paths', () => {
     expect(response.statusCode).toBe(422);
     expect(h.submitted).toHaveLength(1);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-insufficient',
     );
     if (!stored.ok) throw stored.error;

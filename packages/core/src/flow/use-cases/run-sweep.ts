@@ -84,7 +84,7 @@ export class RunSweep {
       return err(new AppError('VALIDATION', 'runId is required'));
     }
 
-    const rules = this.deps.rules.list();
+    const rules = await this.deps.rules.list();
     if (!rules.ok) return rules;
 
     const outcomes: SweepOutcome[] = [];
@@ -101,7 +101,7 @@ export class RunSweep {
   ): Promise<SweepOutcome> {
     if (!rule.enabled) return skipped(rule, 'disabled');
 
-    const investor = this.deps.investorLookup.findById(rule.investorId);
+    const investor = await this.deps.investorLookup.findById(rule.investorId);
     if (!investor.ok) return failed(rule, investor.error);
     if (investor.value === null) {
       return failed(
@@ -120,7 +120,7 @@ export class RunSweep {
     if (decision.action === 'skip') return skipped(rule, decision.reason);
 
     const idempotencyKey = `sweep:${rule.id}:${runId}`;
-    const existing = this.deps.orders.findByIdempotencyKey(idempotencyKey);
+    const existing = await this.deps.orders.findByIdempotencyKey(idempotencyKey);
     if (!existing.ok) return failed(rule, existing.error);
     const replayed = existing.value !== null;
 

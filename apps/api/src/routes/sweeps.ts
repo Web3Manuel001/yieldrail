@@ -101,7 +101,7 @@ export function registerSweepRoutes(
       });
     }
 
-    const investor = container.investors.findById(query.data.investorId);
+    const investor = await container.investors.findById(query.data.investorId);
     if (!investor.ok) return sendError(reply, investor.error);
     if (investor.value === null) {
       return sendError(
@@ -110,7 +110,7 @@ export function registerSweepRoutes(
       );
     }
 
-    const rules = container.sweepRules.listByInvestor(query.data.investorId);
+    const rules = await container.sweepRules.listByInvestor(query.data.investorId);
     if (!rules.ok) return sendError(reply, rules.error);
 
     return reply.status(200).send({

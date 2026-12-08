@@ -30,14 +30,19 @@ export interface LedgerPort {
    * Two balanced legs: investor cash / issuer clearing in USDC, and investor
    * position / issuer clearing in USTBL. Must be idempotent per order.
    */
-  postSubscribe(input: PostSubscribeLedgerInput): Result<void, AppError>;
+  postSubscribe(
+    input: PostSubscribeLedgerInput,
+  ): Promise<Result<void, AppError>>;
 
   /**
    * Reverse of a subscription: burn the investor position and pay out cash.
    * Must be idempotent per order.
    */
-  postRedeem(input: PostRedeemLedgerInput): Result<void, AppError>;
+  postRedeem(input: PostRedeemLedgerInput): Promise<Result<void, AppError>>;
 
   /** Posted position balance in Stroops for one investor and asset. */
-  getPosition(investorId: string, asset: string): Result<Stroops, AppError>;
+  getPosition(
+    investorId: string,
+    asset: string,
+  ): Promise<Result<Stroops, AppError>>;
 }

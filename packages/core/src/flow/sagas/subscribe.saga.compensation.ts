@@ -14,7 +14,7 @@ export async function fail(
   order: Order,
   cause: AppError,
 ): Promise<Result<Order, AppError>> {
-  const failed = deps.orders.updateStatus(order.id, 'FAILED', {}, order.status);
+  const failed = await deps.orders.updateStatus(order.id, 'FAILED', {}, order.status);
   if (!failed.ok) return failed;
 
   await publishFailure(deps, failed.value, 'FAILED', cause);
@@ -40,7 +40,7 @@ export async function refund(
   );
 
   if (submitted.ok) {
-    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+    const updated = await deps.orders.updateStatus(order.id, 'REFUNDED', {
       refundTxHash: submitted.value,
     }, order.status);
     if (!updated.ok) return updated;
@@ -95,7 +95,7 @@ export async function refund(
       );
     }
     if (found.value !== null) {
-      const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+      const updated = await deps.orders.updateStatus(order.id, 'REFUNDED', {
         refundTxHash: found.value,
       }, order.status);
       if (!updated.ok) return updated;
@@ -114,7 +114,7 @@ export async function refund(
     );
   }
 
-  const suspended = deps.orders.updateStatus(order.id, 'SUSPENSE', {}, order.status);
+  const suspended = await deps.orders.updateStatus(order.id, 'SUSPENSE', {}, order.status);
   if (!suspended.ok) return suspended;
 
   await publishReconBreak(deps, suspended.value, cause);
