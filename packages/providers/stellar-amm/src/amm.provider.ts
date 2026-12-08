@@ -6,7 +6,6 @@ import {
   parseUnits,
   type ProviderFetchPositionsInput,
   type ProviderFetchTransactionsInput,
-  type ProviderProduct,
   type ProviderPosition,
   type ProviderRedeemInput,
   type ProviderRedeemResult,
@@ -20,11 +19,12 @@ import type { HorizonGateway } from '@yieldrail/stellar';
 
 import { depositBounds, withdrawBounds } from './bounds';
 import { investorMismatch, unknownProduct } from './guards';
-import { poolNavPerShare } from './pool-nav';
+import { USD_STABLE_PAR_NUMERAIRE, type NumeraireRule } from './pool-nav';
 import {
   readLpSharesBalance,
   readPoolState,
   readPositions,
+  readProduct,
   readTransactions,
 } from './read';
 import { createReplayGate, legFingerprint } from './replay';
@@ -53,12 +53,15 @@ export interface StellarAmmProviderOptions {
   /** Product id for the pool; defaults to the pool id. */
   readonly productId?: string;
   readonly toleranceBps?: bigint;
+  /** Rule valuing both reserves; default USD-stable par (pool-nav.ts). */
+  readonly numeraire?: NumeraireRule;
 }
 
 /**
  * Real Stellar AMM provider: LP share balance is the position, pool NAV is
- * reserves ÷ total shares (integer math, round down), and subscribe/redeem
- * are native liquidity_pool_deposit / liquidity_pool_withdraw legs made
+ * the numeraire value of BOTH reserves ÷ total shares (integer math, round
+ * down; USD-stable par rule — see pool-nav.ts), and subscribe/redeem are
+ * native liquidity_pool_deposit / liquidity_pool_withdraw legs made
  * idempotent by memo. Nothing here is simulated.
  */
 export function createStellarAmmProvider(
@@ -67,11 +70,13 @@ export function createStellarAmmProvider(
   const providerId = options.providerId ?? AMM_PROVIDER_ID;
   const productId = options.productId ?? options.poolId;
   const toleranceBps = options.toleranceBps ?? DEFAULT_TOLERANCE_BPS;
+  const numeraire = options.numeraire ?? USD_STABLE_PAR_NUMERAIRE;
   const source = options.signer.publicKey();
   const context: PoolMapContext = {
     providerId,
     poolId: options.poolId,
     investorId: options.investorId,
+    numeraire,
   };
   const replays = createReplayGate<
     ProviderSubscribeResult | ProviderRedeemResult
@@ -88,16 +93,15 @@ export function createStellarAmmProvider(
     simulated: false,
 
     async listProducts() {
-      const pool = await readPoolState(options.gateway, options.poolId);
-      if (!pool.ok) return pool;
-      const product: ProviderProduct = {
+      const product = await readProduct({
+        gateway: options.gateway,
+        poolId: options.poolId,
         providerId,
         productId,
-        name: `Stellar AMM LP pool ${options.poolId.slice(0, 8)}`,
-        simulated: false,
-        navMinor: poolNavPerShare(pool.value.reserveA, pool.value.totalShares),
-      };
-      return ok([product]);
+        numeraire,
+      });
+      if (!product.ok) return product;
+      return ok([product.value]);
     },
 
     async fetchPositions(input: ProviderFetchPositionsInput = {}) {

@@ -14,6 +14,8 @@ const POOL_ID = 'ab'.repeat(32);
 const INVESTOR = 'inv-1';
 
 interface AmmState {
+  assetA: string;
+  assetB: string;
   reserveA: string;
   reserveB: string;
   totalShares: string;
@@ -52,8 +54,8 @@ function horizonOperations(transaction: Transaction): HorizonOperationRecord[] {
         liquidity_pool_id: operation.liquidityPoolId,
         shares_received: '5.0000000',
         reserves_deposited: [
-          { asset: 'A', amount: '10.0000000' },
-          { asset: 'B', amount: '4.0000000' },
+          { asset: 'USDC:issuer', amount: '10.0000000' },
+          { asset: 'USTBL:issuer', amount: '4.0000000' },
         ],
       },
     ];
@@ -64,7 +66,7 @@ function horizonOperations(transaction: Transaction): HorizonOperationRecord[] {
         type: 'liquidity_pool_withdraw',
         liquidity_pool_id: operation.liquidityPoolId,
         shares: operation.amount,
-        reserves_received: [{ asset: 'A', amount: '9.0000000' }],
+        reserves_received: [{ asset: 'USDC:issuer', amount: '9.0000000' }],
       },
     ];
   }
@@ -89,8 +91,8 @@ function createAmmGateway(state: AmmState, loseResponse = false) {
     getLiquidityPool: async (poolId) => ({
       liquidity_pool_id: poolId,
       reserves: [
-        { asset: 'A', amount: state.reserveA },
-        { asset: 'B', amount: state.reserveB },
+        { asset: state.assetA, amount: state.reserveA },
+        { asset: state.assetB, amount: state.reserveB },
       ],
       total_shares: state.totalShares,
       fee_bp: 30,
@@ -120,8 +122,10 @@ function createAmmGateway(state: AmmState, loseResponse = false) {
 
 function defaultState(): AmmState {
   return {
+    assetA: 'USDC:GUSDCISSUER',
+    assetB: 'USTBL:GUSTBLISSUER',
     reserveA: '100.0000001',
-    reserveB: '40.0000000',
+    reserveB: '100.0000000',
     totalShares: '40.0000000',
     lpBalance: '3.0000000',
   };
@@ -155,8 +159,9 @@ describe('stellar AMM provider (real chain adapter)', () => {
     expect(product.providerId).toBe('stellar-amm');
     expect(product.productId).toBe(POOL_ID);
     expect(product.simulated).toBe(false);
-    // 100.0000001 ÷ 40 = 2.500000025 per share -> floored to 2.5000000
-    expect(product.navMinor).toBe(parseUnits('2.5'));
+    // Par-summed pool value 100.0000001 + 100 = 200.0000001 ÷ 40
+    // = 5.0000000025 per share -> floored to 5.0000000
+    expect(product.navMinor).toBe(parseUnits('5'));
   });
 
   it('maps the LP share balance to a position valued at pool state', async () => {
@@ -170,14 +175,35 @@ describe('stellar AMM provider (real chain adapter)', () => {
       investorId: INVESTOR,
       productId: POOL_ID,
       sharesMinor: parseUnits('3'),
-      // 3/40 of 100.0000001 = 7.5000000075 -> floor 7.5
-      valueMinor: parseUnits('7.5'),
+      // Par-summed pool value 100.0000001 + 100 = 200.0000001;
+      // 3/40 of that = 15.0000000075 -> floor 15.0 (reserve A alone
+      // would wrongly say 7.5)
+      valueMinor: parseUnits('15'),
       simulated: false,
     });
 
     const foreign = await provider.fetchPositions({ investorId: 'other' });
     if (!foreign.ok) throw foreign.error;
     expect(foreign.value).toEqual([]);
+  });
+
+  it('rejects a pool that is not a USD-stable pair with VALIDATION', async () => {
+    const state = defaultState();
+    state.assetA = 'XLM';
+    const { provider, submitted } = createProvider(state);
+
+    const products = await provider.listProducts();
+    expect(products.ok).toBe(false);
+    if (products.ok) throw new Error('expected a failure');
+    expect(products.error.code).toBe('VALIDATION');
+
+    const positions = await provider.fetchPositions();
+    expect(positions.ok).toBe(false);
+    if (positions.ok) throw new Error('expected a failure');
+    expect(positions.error.code).toBe('VALIDATION');
+
+    // Nothing is ever submitted against a pool we cannot value.
+    expect(submitted).toHaveLength(0);
   });
 
   it('subscribes idempotently by memo: one deposit, one result on replay', async () => {

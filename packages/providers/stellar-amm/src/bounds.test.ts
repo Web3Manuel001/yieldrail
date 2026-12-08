@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { applyBps, depositBounds, withdrawBounds, type PoolState } from './bounds';
 
 const STATE: PoolState = {
+  assetA: 'USDC:issuer',
+  assetB: 'USTBL:issuer',
   reserveA: parseUnits('100'),
   reserveB: parseUnits('40'),
   totalShares: parseUnits('40'),

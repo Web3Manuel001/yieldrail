@@ -6,6 +6,7 @@ import {
   type ProviderFetchPositionsInput,
   type ProviderFetchTransactionsInput,
   type ProviderPosition,
+  type ProviderProduct,
   type ProviderTx,
   type Result,
 } from '@yieldrail/core';
@@ -21,6 +22,33 @@ import {
   parsePoolState,
   type PoolMapContext,
 } from './map';
+import { poolNavPerShare, type NumeraireRule } from './pool-nav';
+
+/** The pool product: id, name, and the floored two-sided pool NAV. */
+export async function readProduct(input: {
+  readonly gateway: HorizonGateway;
+  readonly poolId: string;
+  readonly providerId: string;
+  readonly productId: string;
+  readonly numeraire: NumeraireRule;
+}): Promise<Result<ProviderProduct, AppError>> {
+  const pool = await readPoolState(input.gateway, input.poolId);
+  if (!pool.ok) return pool;
+  const nav = poolNavPerShare(
+    pool.value,
+    pool.value.totalShares,
+    input.numeraire,
+  );
+  if (!nav.ok) return nav;
+  const product: ProviderProduct = {
+    providerId: input.providerId,
+    productId: input.productId,
+    name: `Stellar AMM LP pool ${input.poolId.slice(0, 8)}`,
+    simulated: false,
+    navMinor: nav.value,
+  };
+  return ok(product);
+}
 
 /** Read the pool's current integer state; fail closed when unconfigured. */
 export async function readPoolState(

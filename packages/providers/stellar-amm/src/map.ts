@@ -13,14 +13,15 @@ import type {
   LiquidityPoolRecord,
 } from '@yieldrail/stellar';
 
-import { poolPositionValue } from './pool-nav';
+import { poolPositionValue, type NumeraireRule } from './pool-nav';
 import type { PoolState } from './bounds';
 
 /**
  * Normalized mapping: raw Horizon records → the provider model. Every
  * parse failure is a VALIDATION Result — no silent zeros, no floats.
- * The pool's asset A (reserves[0], CAP-38 sorted order) is the NAV and
- * cash asset throughout.
+ * Position valuation goes through the explicit numeraire rule on the
+ * context (pool-nav.ts); a non-USD-stable pool is VALIDATION, never a
+ * guessed price.
  */
 
 export interface PoolMapContext {
@@ -30,6 +31,8 @@ export interface PoolMapContext {
   readonly poolId: string;
   /** The single investor this adapter instance serves. */
   readonly investorId: string;
+  /** Explicit rule for valuing the pool's two reserves (par assumption). */
+  readonly numeraire: NumeraireRule;
 }
 
 /** Parse a Horizon pool record into integer pool state. */
@@ -43,6 +46,8 @@ export function parsePoolState(
   }
   try {
     const state: PoolState = {
+      assetA: reserveA.asset,
+      assetB: reserveB.asset,
       reserveA: parseUnits(reserveA.amount),
       reserveB: parseUnits(reserveB.amount),
       totalShares: parseUnits(record.total_shares),
@@ -122,25 +127,27 @@ export function mapLpPosition(input: {
   readonly sharesBalance: string;
   readonly pool: PoolState;
 }): Result<ProviderPosition, AppError> {
+  let sharesMinor: bigint;
   try {
-    const sharesMinor = parseUnits(input.sharesBalance);
-    const { value } = poolPositionValue(
-      sharesMinor,
-      input.pool.reserveA,
-      input.pool.totalShares,
-    );
-    return ok({
-      providerId: input.context.providerId,
-      investorId: input.context.investorId,
-      productId: input.context.poolId,
-      sharesMinor,
-      valueMinor: value,
-      simulated: false,
-    });
+    sharesMinor = parseUnits(input.sharesBalance);
   } catch (error) {
-    if (error instanceof AppError) return err(error);
     return err(
       new AppError('VALIDATION', 'LP share balance is invalid', error),
     );
   }
+  const valued = poolPositionValue(
+    sharesMinor,
+    input.pool,
+    input.pool.totalShares,
+    input.context.numeraire,
+  );
+  if (!valued.ok) return valued;
+  return ok({
+    providerId: input.context.providerId,
+    investorId: input.context.investorId,
+    productId: input.context.poolId,
+    sharesMinor,
+    valueMinor: valued.value.value,
+    simulated: false,
+  });
 }

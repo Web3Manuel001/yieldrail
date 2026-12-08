@@ -7,6 +7,7 @@ import type {
 import { describe, expect, it } from 'vitest';
 
 import { mapLpPosition, mapPoolOperationTx, parsePoolState, type PoolMapContext } from './map';
+import { USD_STABLE_PAR_NUMERAIRE } from './pool-nav';
 
 const POOL_ID = 'ab'.repeat(32);
 
@@ -14,14 +15,15 @@ const CONTEXT: PoolMapContext = {
   providerId: 'stellar-amm',
   poolId: POOL_ID,
   investorId: 'inv-1',
+  numeraire: USD_STABLE_PAR_NUMERAIRE,
 };
 
 function poolRecord(overrides: Partial<LiquidityPoolRecord> = {}): LiquidityPoolRecord {
   return {
     liquidity_pool_id: POOL_ID,
     reserves: [
-      { asset: 'A:issuer', amount: '100.0000001' },
-      { asset: 'B:issuer', amount: '40.0000000' },
+      { asset: 'USDC:issuer', amount: '100.0000001' },
+      { asset: 'USTBL:issuer', amount: '40.0000000' },
     ],
     total_shares: '40.0000000',
     fee_bp: 30,
@@ -44,6 +46,8 @@ describe('parsePoolState', () => {
     const result = parsePoolState(poolRecord());
     if (!result.ok) throw result.error;
     expect(result.value).toEqual({
+      assetA: 'USDC:issuer',
+      assetB: 'USTBL:issuer',
       reserveA: parseUnits('100.0000001'),
       reserveB: parseUnits('40'),
       totalShares: parseUnits('40'),
@@ -83,8 +87,8 @@ describe('mapPoolOperationTx (normalized mapping)', () => {
     liquidity_pool_id: POOL_ID,
     shares_received: '5.0000000',
     reserves_deposited: [
-      { asset: 'A:issuer', amount: '10.0000000' },
-      { asset: 'B:issuer', amount: '4.0000000' },
+      { asset: 'USDC:issuer', amount: '10.0000000' },
+      { asset: 'USTBL:issuer', amount: '4.0000000' },
     ],
   };
 
@@ -92,7 +96,7 @@ describe('mapPoolOperationTx (normalized mapping)', () => {
     type: 'liquidity_pool_withdraw',
     liquidity_pool_id: POOL_ID,
     shares: '2.0000000',
-    reserves_received: [{ asset: 'A:issuer', amount: '9.0000000' }],
+    reserves_received: [{ asset: 'USDC:issuer', amount: '9.0000000' }],
   };
 
   it('maps a deposit to a normalized subscribe movement', () => {
@@ -185,10 +189,32 @@ describe('mapLpPosition', () => {
       investorId: 'inv-1',
       productId: POOL_ID,
       sharesMinor: parseUnits('3'),
-      // 3/40 of 100.0000001 = 7.5000000075 -> floor 7.5
-      valueMinor: 75_000_000n,
+      // Par-summed pool value 100.0000001 + 40 = 140.0000001;
+      // 3/40 of that = 10.5000000075 -> floor 10.5
+      valueMinor: 105_000_000n,
       simulated: false,
     });
+  });
+
+  it('rejects a pool that is not a USD-stable pair (never values it at par)', () => {
+    const state = parsePoolState(
+      poolRecord({
+        reserves: [
+          { asset: 'XLM', amount: '100.0000000' },
+          { asset: 'USDC:issuer', amount: '100.0000000' },
+        ],
+      }),
+    );
+    if (!state.ok) throw state.error;
+
+    const result = mapLpPosition({
+      context: CONTEXT,
+      sharesBalance: '3.0000000',
+      pool: state.value,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected a failure');
+    expect(result.error.code).toBe('VALIDATION');
   });
 
   it('rejects an unparsable share balance', () => {

@@ -11,6 +11,10 @@ import { formatUnits, mulDivRoundDown, stroops } from '@yieldrail/core';
  */
 
 export interface PoolState {
+  /** Horizon asset string of the pool's asset A (CAP-38 sorted order). */
+  readonly assetA: string;
+  /** Horizon asset string of the pool's asset B. */
+  readonly assetB: string;
   /** Reserve of the pool's asset A (CAP-38 sorted order), minor units. */
   readonly reserveA: bigint;
   /** Reserve of the pool's asset B, minor units. */

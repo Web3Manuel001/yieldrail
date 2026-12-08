@@ -88,4 +88,24 @@ describe('buildProviders yield-provider registry (config-driven)', () => {
     if (result.ok) throw new Error('expected a failure');
     expect(result.error.code).toBe('VALIDATION');
   });
+
+  it('fails the boot when AMM_USD_STABLES lists no asset code', () => {
+    const signer = generateKeypair();
+    if (!signer.ok) throw signer.error;
+
+    const result = buildProviders(
+      {},
+      {
+        ENABLED_PROVIDERS: 'stellar-amm',
+        AMM_POOL_ID: POOL_ID,
+        AMM_INVESTOR_ID: 'inv-1',
+        AMM_SIGNER_SECRET: signer.value.secret,
+        AMM_USD_STABLES: ' , ',
+      },
+      systemClock,
+    );
+    if (result.ok) throw new Error('expected a failure');
+    expect(result.error.code).toBe('VALIDATION');
+    expect(result.error.message).toContain('AMM_USD_STABLES');
+  });
 });

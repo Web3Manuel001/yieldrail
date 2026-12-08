@@ -11,7 +11,14 @@ export {
   type PoolState,
   type WithdrawBounds,
 } from './bounds';
-export { poolNavPerShare, poolPositionValue } from './pool-nav';
+export {
+  USD_STABLE_PAR_NUMERAIRE,
+  poolNavPerShare,
+  poolPositionValue,
+  poolValueMinor,
+  type NumeraireRule,
+  type PoolReserves,
+} from './pool-nav';
 export { poolSwapOut } from './swap';
 export {
   mapLpPosition,

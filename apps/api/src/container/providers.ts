@@ -13,7 +13,9 @@ import {
 import { createMockKycAdapter } from '@yieldrail/kyc-mock';
 import { createDemoProvider } from '@yieldrail/provider-demo';
 import {
+  USD_STABLE_PAR_NUMERAIRE,
   createStellarAmmProvider,
+  type NumeraireRule,
   type StellarAmmProviderOptions,
 } from '@yieldrail/provider-stellar-amm';
 import {
@@ -99,14 +101,43 @@ function buildProvider(
   const gateway = buildAmmGateway(options, env);
   if (!gateway.ok) return gateway;
 
+  const numeraire = parseNumeraire(env);
+  if (!numeraire.ok) return numeraire;
+
   const ammOptions: StellarAmmProviderOptions = {
     gateway: gateway.value.gateway,
     networkPassphrase: gateway.value.networkPassphrase,
     signer: signer.value,
     poolId: poolId.value,
     investorId: investorId.value,
+    numeraire: numeraire.value,
   };
   return ok(createStellarAmmProvider(ammOptions));
+}
+
+/**
+ * The USD-stable allowlist (numeraire rule) from AMM_USD_STABLES — a
+ * comma-separated list of asset codes assumed at par, e.g. "USDC,USTBL".
+ * Unset falls back to the USD-stable par default; an entry that parses to
+ * no codes fails the boot as VALIDATION.
+ */
+function parseNumeraire(
+  env: Record<string, string | undefined>,
+): Result<NumeraireRule, AppError> {
+  const raw = env.AMM_USD_STABLES;
+  if (raw === undefined || raw.trim() === '') {
+    return ok(USD_STABLE_PAR_NUMERAIRE);
+  }
+  const codes = raw
+    .split(',')
+    .map((code) => code.trim())
+    .filter((code) => code !== '');
+  if (codes.length === 0) {
+    return err(
+      new AppError('VALIDATION', 'AMM_USD_STABLES must list an asset code'),
+    );
+  }
+  return ok({ usdStableCodes: codes });
 }
 
 /** Enabled provider ids from config; defaults to the simulated demo fund. */
