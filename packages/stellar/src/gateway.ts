@@ -7,6 +7,8 @@ export interface AccountBalance {
   readonly asset_issuer?: string;
   readonly balance: string;
   readonly is_authorized?: boolean;
+  /** Present on `liquidity_pool_shares` balance lines (additive, optional). */
+  readonly liquidity_pool_id?: string;
 }
 
 export interface AccountSnapshot {
@@ -18,6 +20,21 @@ export interface SubmittedTransaction {
   readonly hash: string;
 }
 
+/** One reserve of a liquidity pool as reported by Horizon. */
+export interface LiquidityPoolReserve {
+  readonly asset: string;
+  readonly amount: string;
+}
+
+/** Minimal Horizon liquidity pool record (reserves, shares, fee). */
+export interface LiquidityPoolRecord {
+  readonly liquidity_pool_id: string;
+  /** Two reserves in CAP-38 sorted order: reserves[0] is asset A. */
+  readonly reserves: readonly LiquidityPoolReserve[];
+  readonly total_shares: string;
+  readonly fee_bp?: number;
+}
+
 /** Minimal Horizon operation record used for payment verification. */
 export interface HorizonOperationRecord {
   readonly type?: string;
@@ -27,6 +44,12 @@ export interface HorizonOperationRecord {
   readonly asset_code?: string;
   readonly asset_issuer?: string;
   readonly amount?: string;
+  /** `liquidity_pool_*` operations (additive, optional). */
+  readonly liquidity_pool_id?: string;
+  readonly shares?: string;
+  readonly shares_received?: string;
+  readonly reserves_deposited?: readonly LiquidityPoolReserve[];
+  readonly reserves_received?: readonly LiquidityPoolReserve[];
 }
 
 /** Minimal Horizon transaction record used for status and memo lookups. */
@@ -37,6 +60,8 @@ export interface HorizonTransactionRecord {
   readonly memo?: string;
   readonly memo_type?: string;
   readonly operations?: readonly HorizonOperationRecord[];
+  /** ISO-8601 creation instant (additive, optional). */
+  readonly created_at?: string;
 }
 
 export interface AccountTransactionsOptions {
@@ -66,4 +91,6 @@ export interface HorizonGateway {
   getTransactionOperations?(
     hash: string,
   ): Promise<readonly HorizonOperationRecord[]>;
+  /** Read one liquidity pool's state. Optional; callers fail closed. */
+  getLiquidityPool?(poolId: string): Promise<LiquidityPoolRecord>;
 }

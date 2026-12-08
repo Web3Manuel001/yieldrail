@@ -11,6 +11,7 @@
   "workspaces": [
     "apps/*",
     "packages/*",
+    "packages/providers/*",
     "scripts"
   ],
   "scripts": {
@@ -22,7 +23,8 @@
     "start:api": "pnpm --filter @yieldrail/api start",
     "fund:accounts": "pnpm --filter @yieldrail/scripts fund-accounts",
     "issue:assets": "pnpm --filter @yieldrail/scripts issue-assets",
-    "seed:demo": "pnpm --filter @yieldrail/scripts seed:demo"
+    "seed:demo": "pnpm --filter @yieldrail/scripts seed:demo",
+    "demo:activity": "pnpm --filter @yieldrail/scripts demo:activity"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

@@ -13,6 +13,8 @@
     "@yieldrail/kyc-mock": "workspace:*",
     "@yieldrail/nav-mock": "workspace:*",
     "@yieldrail/persistence": "workspace:*",
+    "@yieldrail/provider-demo": "workspace:*",
+    "@yieldrail/provider-stellar-amm": "workspace:*",
     "@yieldrail/stellar": "workspace:*",
     "fastify": "5.12.8",
     "node-cron": "4.6.0",

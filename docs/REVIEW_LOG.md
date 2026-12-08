@@ -826,3 +826,43 @@ No other port changed (`ChainPort`, `KycPort`, clock/event ports untouched). No 
 
 - SQLite adapter stays synchronous internally by design (task scope); Task 2b (Postgres migrations + `pg` adapter implementing these now-async ports) is queued behind this merge.
 - Semantics: `async` functions convert synchronous throws to rejected promises, but every persistence `throw` is already caught and mapped to `Result.err` inside the method body — observable behaviour is identical (proven by the unchanged 244).
+
+---
+
+## Phase 0 item 6 — provider ports + registry + AMM adapter (`task/provider-port-amm`)
+
+Agent: complete — awaiting reviewer verdict. Cut from `main` (`08b932c`). One commit, TESTNET ONLY. No crown jewel touched.
+
+**A — ports & normalized model (`packages/core/src/flow/providers/`, new):**
+`provider.types.ts` (10 types), `provider.port.ts` (`ProviderReaderPort` = `fetchPositions` + `fetchTransactions`; `YieldProviderPort` extends it with `listProducts` / `subscribe` / `redeem`), `provider.registry.ts` (`createProviderRegistry`). **Async by design** — every method returns `Promise<Result<…, AppError>>`, forward-compatible with the async-persistence branch and natural for I/O. All money is bigint minor units; every response item carries `providerId` and a `simulated` label. Idempotency compares REQUEST INPUTS (kind, investor, product, units) — a replay returns the original result, the same key with different inputs is `CONFLICT` (rules 5/6).
+
+**B — registry + config-driven enablement:** `register` (duplicate id → `VALIDATION`), `resolve` (miss → `NOT_FOUND`, never throws), `ids()`. `apps/api/src/container/providers.ts` now parses `ENABLED_PROVIDERS` (comma-separated, default `demo`), builds each enabled id at composition time, and fails the boot as `VALIDATION` on an unknown id, an empty list, a duplicate, or `stellar-amm` without `AMM_POOL_ID` / `AMM_INVESTOR_ID` / `AMM_SIGNER_SECRET`. `ApiContainer` gains `providerRegistry` (additive). Container test: 7 cases.
+
+**C — promoted simulated fund (`packages/providers/demo`, new workspace package):** the testnet USTBL simulation materialized as `@yieldrail/provider-demo` — fixture product `USTBL`, injected `navScaled` (default par 1.0), in-memory positions + movement log. **Labelled simulated on every response** (`simulated: true` on product, position, tx, subscribe/redeem result) and the product name says `(simulated)`. Interpretation note: no standalone simulated-fund module existed on `main` (grepped), so "promote" = materialize the existing USTBL fixture flow as this package; it does not touch `fixture-policy.adapter.ts`.
+
+**D — real Stellar AMM adapter (`packages/providers/stellar-amm`, new workspace package):** LP share balance is the position. Valuation takes **both reserves plus an explicit numeraire rule** (`NumeraireRule`, default `USD_STABLE_PAR_NUMERAIRE`): `poolValueMinor = reserveA + reserveB`, valid ONLY when both asset codes are on the configured USD-stable allowlist (`AMM_USD_STABLES`, default `USDC,USDT,USD,USTBL`) under the documented **1:1 par assumption** — any other pair (e.g. XLM/USDC) returns `VALIDATION`, never a guessed price. `poolNavPerShare = poolValue × 1e7 ÷ total shares` and `poolPositionValue = shares × poolValue ÷ total shares`, both **integer math, floor, remainder returned** (the NAV shape `valueAtNav` expects) and both Result-based. `subscribe`/`redeem` are native `liquidity_pool_deposit` / `liquidity_pool_withdraw` legs idempotent by memo, with bigint slippage bounds (`depositBounds`/`withdrawBounds`, ±bps, every rounding down); a lost submit response is recovered from the memo (rule 3) — never a second deposit. Horizon reads go through a new optional `HorizonGateway.getLiquidityPool?`; a `liquidity_pool_shares` balance line is the position source. `poolSwapOut` = CAP-38 constant-product quote with fee (used by the demo script).
+
+**E — `scripts/demo-activity.ts`:** labelled swap generator. Stellar has no swap operation — CAP-38 makes `pathPaymentStrictSend` the opaque interface to pools — so each iteration quotes `poolSwapOut` from live reserves, sets `destMin` at `applyBps(quote, slippage, down)`, and submits a real testnet swap with memo `yieldrail:demo-activity:<uuid>:<n>`; every log line is tagged `DEMO ACTIVITY (Stellar testnet): real swap, real pool fee`. Registered as `pnpm demo:activity`.
+
+**Barrel / export proof (TypeScript API dump of `src/index.ts`, baseline worktree at `main`):** `packages/core` **99 → 113** (`+ProviderFetchPositionsInput`, `+ProviderFetchTransactionsInput`, `+ProviderPosition`, `+ProviderProduct`, `+ProviderReaderPort`, `+ProviderRedeemInput`, `+ProviderRedeemResult`, `+ProviderRegistry`, `+ProviderSubscribeInput`, `+ProviderSubscribeResult`, `+ProviderTx`, `+ProviderTxKind`, `+YieldProviderPort`, `+createProviderRegistry`), `packages/stellar` **46 → 57** (`+LiquidityPoolDepositInput/Result`, `+LiquidityPoolRecord`, `+LiquidityPoolReserve`, `+LiquidityPoolWithdrawInput/Result`, `+PoolMemoExpectation`, `+PoolOpType`, `+findSuccessfulPoolTxByMemo`, `+liquidityPoolDeposit`, `+liquidityPoolWithdraw`). Every pre-existing export byte-identical; zero removals, zero renames.
+
+**Mutation check (NAV rounding + numeraire):** flipping `poolNavPerShare` to round UP fails `pool-nav.test.ts` ("floors a fractional NAV"); flipping `poolPositionValue` to round UP fails 2 tests ("values a position exactly…", "never rounds a position value up"); reverting `poolValueMinor` to **reserve-A-only** fails 9 tests including the required two-sided case ("100 USDC / 100 USTBL … = 15.0, not 7.5") and the map/provider position valuations. All mutations reverted, suite re-verified green.
+
+### Verification
+
+- `pnpm typecheck`: **10/10** workspace projects green (was 8; `packages/providers/{demo,stellar-amm}` added); safety flags on, none weakened.
+- `pnpm test`: **53 files / 311 tests pass** (was 44/244 — +9 new files, +67 tests; sorted test-file list vs `main` is a strict superset, none deleted).
+- Max production file **249 lines** (`amm.provider.ts`); every other new/changed file ≤ 249 (test files follow main's existing precedent of >250).
+- Crown jewels untouched — `money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `chain.port.ts` absent from the diff (`git diff --name-only main` = 0 matches).
+- Money stays bigint minor units; no `Number`/float in money paths; no secrets committed; ledger schema untouched.
+
+### Port diffs
+
+**No port signature changed.** `chain.port.ts` (crown jewel) untouched; the AMM adapter works at the `packages/stellar` gateway layer instead. All changes are additive optional members / new types:
+
+| File | Change |
+|---|---|
+| `packages/stellar/src/gateway.ts` | `AccountBalance.liquidity_pool_id?` (new); `LiquidityPoolReserve`, `LiquidityPoolRecord` (new types); `HorizonOperationRecord.{liquidity_pool_id,shares,shares_received,reserves_deposited,reserves_received}?` (new); `HorizonTransactionRecord.created_at?` (new); `HorizonGateway.getLiquidityPool?` (new optional method — mocks remain valid, callers fail closed) |
+| `packages/stellar/src/horizon-server.gateway.ts` | implements `getLiquidityPool`, maps `created_at` in `toRecord` (no existing mapping changed) |
+| `packages/core/src/flow/providers/*` | new files only; `src/index.ts` gains 3 additive export lines |
+| `apps/api/src/container/providers.ts` | `Providers` gains `providerRegistry`; new `AMM_USD_STABLES` env parses the numeraire allowlist (boot VALIDATION on an empty list); nav/policy/kyc construction unchanged |

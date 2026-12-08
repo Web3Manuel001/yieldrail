@@ -133,6 +133,12 @@ importers:
       '@yieldrail/persistence':
         specifier: workspace:*
         version: link:../../packages/persistence
+      '@yieldrail/provider-demo':
+        specifier: workspace:*
+        version: link:../../packages/providers/demo
+      '@yieldrail/provider-stellar-amm':
+        specifier: workspace:*
+        version: link:../../packages/providers/stellar-amm
       '@yieldrail/stellar':
         specifier: workspace:*
         version: link:../../packages/stellar
@@ -205,6 +211,24 @@ importers:
         specifier: 9.6.0
         version: 9.6.0
 
+  packages/providers/demo:
+    dependencies:
+      '@yieldrail/core':
+        specifier: workspace:*
+        version: link:../../core
+
+  packages/providers/stellar-amm:
+    dependencies:
+      '@stellar/stellar-sdk':
+        specifier: 15.1.0
+        version: 15.1.0
+      '@yieldrail/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@yieldrail/stellar':
+        specifier: workspace:*
+        version: link:../../stellar
+
   packages/stellar:
     dependencies:
       '@stellar/stellar-sdk':
@@ -216,9 +240,15 @@ importers:
 
   scripts:
     dependencies:
+      '@stellar/stellar-sdk':
+        specifier: 15.1.0
+        version: 15.1.0
       '@yieldrail/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@yieldrail/provider-stellar-amm':
+        specifier: workspace:*
+        version: link:../packages/providers/stellar-amm
       '@yieldrail/stellar':
         specifier: workspace:*
         version: link:../packages/stellar

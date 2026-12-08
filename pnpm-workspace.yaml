@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - packages/providers/*
   - scripts
 
 # Native/load-bearing install scripts must be explicitly approved.

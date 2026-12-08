@@ -5,6 +5,7 @@ import type {
   AccountTransactionsOptions,
   HorizonGateway,
   HorizonTransactionRecord,
+  LiquidityPoolRecord,
   SubmittedTransaction,
 } from './gateway';
 
@@ -14,6 +15,7 @@ interface HorizonRecordLike {
   readonly source_account?: string;
   readonly memo?: string;
   readonly memo_type?: string;
+  readonly created_at?: string;
 }
 
 function toRecord(record: HorizonRecordLike): HorizonTransactionRecord {
@@ -27,6 +29,7 @@ function toRecord(record: HorizonRecordLike): HorizonTransactionRecord {
       : { source_account: record.source_account }),
     ...(record.memo_type === undefined ? {} : { memo_type: record.memo_type }),
     ...(record.memo === undefined ? {} : { memo: record.memo }),
+    ...(record.created_at === undefined ? {} : { created_at: record.created_at }),
   };
 }
 
@@ -61,5 +64,18 @@ export class HorizonServerGateway implements HorizonGateway {
 
     const page = await builder.call();
     return page.records.map(toRecord);
+  }
+
+  async getLiquidityPool(poolId: string): Promise<LiquidityPoolRecord> {
+    const record = await this.server.liquidityPools().liquidityPoolId(poolId).call();
+    return {
+      liquidity_pool_id: record.id,
+      reserves: record.reserves.map((reserve) => ({
+        asset: reserve.asset,
+        amount: reserve.amount,
+      })),
+      total_shares: record.total_shares,
+      ...(record.fee_bp === undefined ? {} : { fee_bp: record.fee_bp }),
+    };
   }
 }
