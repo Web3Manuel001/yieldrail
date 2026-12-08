@@ -27,7 +27,9 @@ export function createFixturePolicyPort(
   );
 
   return {
-    getPolicy(productId: string): Result<EligibilityPolicy, AppError> {
+    async getPolicy(
+      productId: string,
+    ): Promise<Result<EligibilityPolicy, AppError>> {
       const policy = byProduct.get(productId);
       if (policy === undefined) {
         return err(

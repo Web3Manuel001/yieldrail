@@ -138,7 +138,9 @@ function redeemLines(
 export class SqliteLedgerAdapter implements LedgerPort {
   constructor(private readonly db: Db) {}
 
-  postSubscribe(input: PostSubscribeLedgerInput): Result<void, AppError> {
+  async postSubscribe(
+    input: PostSubscribeLedgerInput,
+  ): Promise<Result<void, AppError>> {
     return this.post({
       entryId: `subscribe:${input.orderId}`,
       eventId: `order.settled:${input.orderId}`,
@@ -153,7 +155,7 @@ export class SqliteLedgerAdapter implements LedgerPort {
     });
   }
 
-  postRedeem(input: PostRedeemLedgerInput): Result<void, AppError> {
+  async postRedeem(input: PostRedeemLedgerInput): Promise<Result<void, AppError>> {
     return this.post({
       entryId: `redeem:${input.orderId}`,
       eventId: `order.redeemed:${input.orderId}`,
@@ -168,10 +170,10 @@ export class SqliteLedgerAdapter implements LedgerPort {
     });
   }
 
-  getPosition(
+  async getPosition(
     investorId: string,
     asset: string,
-  ): Result<Stroops, AppError> {
+  ): Promise<Result<Stroops, AppError>> {
     const id = investorId.trim();
     if (id === '') {
       return err(new AppError('VALIDATION', 'Investor id is required'));

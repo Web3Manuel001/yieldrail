@@ -23,7 +23,7 @@ export function registerNavRoutes(
       });
     }
 
-    const nav = container.nav.getNav(params.data.productId);
+    const nav = await container.nav.getNav(params.data.productId);
     if (!nav.ok) return sendError(reply, nav.error);
 
     return reply.status(200).send({

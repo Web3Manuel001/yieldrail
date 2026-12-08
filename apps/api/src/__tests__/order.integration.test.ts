@@ -111,7 +111,7 @@ describe('subscribe order API', () => {
     });
 
     const usdcAmountMinor = parseUnits('100');
-    const reserved = h.container.orderRepository.reserve('idem-resume', {
+    const reserved = await h.container.orderRepository.reserve('idem-resume', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -122,7 +122,7 @@ describe('subscribe order API', () => {
     });
     if (!reserved.ok) throw reserved.error;
 
-    const collecting = h.container.orderRepository.updateStatus(
+    const collecting = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'COLLECTING',
       { collectTxHash: 'prior-collect' },
@@ -145,7 +145,7 @@ describe('subscribe order API', () => {
     // The lost collect already spent the investor's USDC.
     h.setBalance(h.investor.publicKey, 'USDC', 0n);
 
-    const reserved = h.container.orderRepository.reserve('idem-crash', {
+    const reserved = await h.container.orderRepository.reserve('idem-crash', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -190,7 +190,7 @@ describe('subscribe order API', () => {
     const response = await postOrder(h, 'idem-collect-timeout');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-collect-timeout',
     );
     if (!stored.ok) throw stored.error;
@@ -211,7 +211,7 @@ describe('subscribe order API', () => {
       pending: true,
     });
 
-    const reserved = h.container.orderRepository.reserve('idem-pending', {
+    const reserved = await h.container.orderRepository.reserve('idem-pending', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -222,7 +222,7 @@ describe('subscribe order API', () => {
     });
     if (!reserved.ok) throw reserved.error;
 
-    const collecting = h.container.orderRepository.updateStatus(
+    const collecting = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'COLLECTING',
       { collectTxHash: 'pending-collect' },
@@ -232,7 +232,7 @@ describe('subscribe order API', () => {
     const response = await postOrder(h, 'idem-pending');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-pending',
     );
     if (!stored.ok) throw stored.error;
@@ -257,7 +257,7 @@ describe('subscribe order API', () => {
       },
     });
 
-    const reserved = h.container.orderRepository.reserve('idem-retry-collect', {
+    const reserved = await h.container.orderRepository.reserve('idem-retry-collect', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -268,7 +268,7 @@ describe('subscribe order API', () => {
     });
     if (!reserved.ok) throw reserved.error;
 
-    const collecting = h.container.orderRepository.updateStatus(
+    const collecting = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'COLLECTING',
       { collectTxHash: 'failed-collect' },
@@ -289,7 +289,7 @@ describe('subscribe order API', () => {
     const h = start();
     await onboard(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-refund-guard', {
+    const reserved = await h.container.orderRepository.reserve('idem-refund-guard', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -301,7 +301,7 @@ describe('subscribe order API', () => {
     if (!reserved.ok) throw reserved.error;
 
     const orderId = reserved.value.order.id;
-    const collecting = h.container.orderRepository.updateStatus(
+    const collecting = await h.container.orderRepository.updateStatus(
       orderId,
       'COLLECTING',
       { collectTxHash: 'collect-tx' },
@@ -337,7 +337,7 @@ describe('subscribe order API', () => {
     const response = await postOrder(h, 'idem-refund-guard');
     expect(response.statusCode).toBe(409);
 
-    const stored = h.container.orderRepository.findByIdempotencyKey(
+    const stored = await h.container.orderRepository.findByIdempotencyKey(
       'idem-refund-guard',
     );
     if (!stored.ok) throw stored.error;
@@ -353,7 +353,7 @@ describe('subscribe order API', () => {
     await onboard(h);
     fund(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-nav-change', {
+    const reserved = await h.container.orderRepository.reserve('idem-nav-change', {
       kind: 'redeem',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -363,19 +363,19 @@ describe('subscribe order API', () => {
       remainderMinor: 0n,
     });
     if (!reserved.ok) throw reserved.error;
-    const burning = h.container.orderRepository.updateStatus(
+    const burning = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'BURNING',
       { burnTxHash: 'burn-tx' },
     );
     if (!burning.ok) throw burning.error;
-    const paying = h.container.orderRepository.updateStatus(
+    const paying = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'PAYING',
       { payoutTxHash: 'payout-tx' },
     );
     if (!paying.ok) throw paying.error;
-    const finished = h.container.orderRepository.updateStatus(
+    const finished = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'SETTLED',
     );
@@ -391,7 +391,7 @@ describe('subscribe order API', () => {
     const h = start();
     await onboard(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-terminal', {
+    const reserved = await h.container.orderRepository.reserve('idem-terminal', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -401,7 +401,7 @@ describe('subscribe order API', () => {
       remainderMinor: 0n,
     });
     if (!reserved.ok) throw reserved.error;
-    const failed = h.container.orderRepository.updateStatus(
+    const failed = await h.container.orderRepository.updateStatus(
       reserved.value.order.id,
       'FAILED',
     );
@@ -422,7 +422,7 @@ describe('subscribe order API', () => {
     await onboard(h);
     fund(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-wrong-dest', {
+    const reserved = await h.container.orderRepository.reserve('idem-wrong-dest', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,
@@ -466,7 +466,7 @@ describe('subscribe order API', () => {
     await onboard(h);
     fund(h);
 
-    const reserved = h.container.orderRepository.reserve('idem-wrong-amount', {
+    const reserved = await h.container.orderRepository.reserve('idem-wrong-amount', {
       kind: 'subscribe',
       investorId: INVESTOR_ID,
       productId: PRODUCT_ID,

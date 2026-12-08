@@ -5,19 +5,21 @@ import { resolveNavPort } from '../nav-config';
 const NOW = new Date('2026-11-22T09:00:00.000Z');
 const clock = { now: () => NOW };
 
-function navOf(result: ReturnType<typeof resolveNavPort>): bigint {
+async function navOf(
+  result: ReturnType<typeof resolveNavPort>,
+): Promise<bigint> {
   if (!result.ok) throw result.error;
-  const nav = result.value.getNav('USTBL');
+  const nav = await result.value.getNav('USTBL');
   if (!nav.ok) throw nav.error;
   return nav.value;
 }
 
 describe('resolveNavPort', () => {
-  it('defaults to 1.0000000 at 5% from the container clock', () => {
-    expect(navOf(resolveNavPort({}, clock))).toBe(10_000_000n);
+  it('defaults to 1.0000000 at 5% from the container clock', async () => {
+    expect(await navOf(resolveNavPort({}, clock))).toBe(10_000_000n);
     // Blank values are "use the default", like the other env vars.
     expect(
-      navOf(
+      await navOf(
         resolveNavPort(
           { NAV_BASE: '', NAV_ANNUAL_RATE_BPS: '', NAV_STARTED_AT: '' },
           clock,
@@ -26,7 +28,7 @@ describe('resolveNavPort', () => {
     ).toBe(10_000_000n);
   });
 
-  it('applies the configured base, rate and start instant', () => {
+  it('applies the configured base, rate and start instant', async () => {
     const result = resolveNavPort(
       {
         NAV_BASE: '2.0000000',
@@ -35,10 +37,10 @@ describe('resolveNavPort', () => {
       },
       clock,
     );
-    expect(navOf(result)).toBe(40_000_000n); // 2.0 + 100% of 2.0
+    expect(await navOf(result)).toBe(40_000_000n); // 2.0 + 100% of 2.0
   });
 
-  it('applies NAV_TIME_SCALE as a simulated-time multiplier', () => {
+  it('applies NAV_TIME_SCALE as a simulated-time multiplier', async () => {
     // Started 10 s before NOW: at 86400x that is ~10 simulated days.
     const accelerated = resolveNavPort(
       {
@@ -47,7 +49,7 @@ describe('resolveNavPort', () => {
       },
       clock,
     );
-    expect(navOf(accelerated)).toBe(10_013_698n);
+    expect(await navOf(accelerated)).toBe(10_013_698n);
 
     // Real time (explicit 1 or blank = default): 10 s accrues nothing yet.
     for (const timeScale of ['1', '']) {
@@ -55,7 +57,7 @@ describe('resolveNavPort', () => {
         { NAV_STARTED_AT: '2026-11-22T08:59:50.000Z', NAV_TIME_SCALE: timeScale },
         clock,
       );
-      expect(navOf(real)).toBe(10_000_000n);
+      expect(await navOf(real)).toBe(10_000_000n);
     }
   });
 

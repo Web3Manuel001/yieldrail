@@ -46,10 +46,10 @@ afterEach(() => {
 });
 
 describe('SqliteOrderRepository', () => {
-  it('reserves an order in PENDING with bigint amounts', () => {
+  it('reserves an order in PENDING with bigint amounts', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
 
     expect(reserved.value.created).toBe(true);
@@ -71,34 +71,34 @@ describe('SqliteOrderRepository', () => {
       updatedAt: NOW.toISOString(),
     });
 
-    const found = repo.findByIdempotencyKey(KEY);
+    const found = await repo.findByIdempotencyKey(KEY);
     if (!found.ok) throw found.error;
     expect(found.value).toEqual(reserved.value.order);
   });
 
-  it('returns the original order when the idempotency key is replayed', () => {
+  it('returns the original order when the idempotency key is replayed', async () => {
     const { repo } = setup();
 
-    const first = repo.reserve(KEY, ORDER);
-    const second = repo.reserve(KEY, ORDER);
+    const first = await repo.reserve(KEY, ORDER);
+    const second = await repo.reserve(KEY, ORDER);
     if (!first.ok) throw first.error;
     if (!second.ok) throw second.error;
 
     expect(second.value.created).toBe(false);
     expect(second.value.order).toEqual(first.value.order);
 
-    const count = repo.findByIdempotencyKey(KEY);
+    const count = await repo.findByIdempotencyKey(KEY);
     if (!count.ok) throw count.error;
     expect(count.value?.id).toBe(first.value.order.id);
   });
 
-  it('rejects an idempotency key reused for different order details', () => {
+  it('rejects an idempotency key reused for different order details', async () => {
     const { repo } = setup();
 
-    const first = repo.reserve(KEY, ORDER);
+    const first = await repo.reserve(KEY, ORDER);
     if (!first.ok) throw first.error;
 
-    const conflicting = repo.reserve(KEY, {
+    const conflicting = await repo.reserve(KEY, {
       ...ORDER,
       usdcAmountMinor: parseUnits('101'),
     });
@@ -106,13 +106,13 @@ describe('SqliteOrderRepository', () => {
     expect(conflicting.error.code).toBe('CONFLICT');
   });
 
-  it('rejects an idempotency key reused for different redeem share amounts', () => {
+  it('rejects an idempotency key reused for different redeem share amounts', async () => {
     const { repo } = setup();
 
-    const first = repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
+    const first = await repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
     if (!first.ok) throw first.error;
 
-    const conflicting = repo.reserve(KEY, {
+    const conflicting = await repo.reserve(KEY, {
       ...ORDER,
       kind: 'redeem',
       sharesMinor: parseUnits('2'),
@@ -121,21 +121,21 @@ describe('SqliteOrderRepository', () => {
     expect(conflicting.error.code).toBe('CONFLICT');
   });
 
-  it('advances status through the state machine and records tx hashes', () => {
+  it('advances status through the state machine and records tx hashes', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
     const id = reserved.value.order.id;
 
-    const collecting = repo.updateStatus(id, 'COLLECTING', {
+    const collecting = await repo.updateStatus(id, 'COLLECTING', {
       collectTxHash: 'collect-hash',
     });
     if (!collecting.ok) throw collecting.error;
     expect(collecting.value.status).toBe('COLLECTING');
     expect(collecting.value.collectTxHash).toBe('collect-hash');
 
-    const minting = repo.updateStatus(id, 'MINTING', {
+    const minting = await repo.updateStatus(id, 'MINTING', {
       mintTxHash: 'mint-hash',
     });
     if (!minting.ok) throw minting.error;
@@ -143,58 +143,58 @@ describe('SqliteOrderRepository', () => {
     expect(minting.value.collectTxHash).toBe('collect-hash');
     expect(minting.value.mintTxHash).toBe('mint-hash');
 
-    const settled = repo.updateStatus(id, 'SETTLED');
+    const settled = await repo.updateStatus(id, 'SETTLED');
     if (!settled.ok) throw settled.error;
     expect(settled.value.status).toBe('SETTLED');
   });
 
-  it('only allows the runner holding the expected status to advance', () => {
+  it('only allows the runner holding the expected status to advance', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
     const id = reserved.value.order.id;
 
-    const first = repo.updateStatus(id, 'COLLECTING', {
+    const first = await repo.updateStatus(id, 'COLLECTING', {
       collectTxHash: 'collect-hash',
     }, 'PENDING');
     if (!first.ok) throw first.error;
 
     // A second runner still holding PENDING repeats the same transition: the
     // compare-and-set must reject it even though the transition is legal.
-    const duplicate = repo.updateStatus(id, 'COLLECTING', {
+    const duplicate = await repo.updateStatus(id, 'COLLECTING', {
       collectTxHash: 'other-hash',
     }, 'PENDING');
     if (duplicate.ok) throw new Error('stale runner unexpectedly advanced the order');
     expect(duplicate.error.code).toBe('CONFLICT');
 
     // A stale runner may not jump ahead either, however legal the jump looks.
-    const stale = repo.updateStatus(id, 'MINTING', {
+    const stale = await repo.updateStatus(id, 'MINTING', {
       collectTxHash: 'collect-hash',
       mintTxHash: 'mint-hash',
     }, 'PENDING');
     if (stale.ok) throw new Error('stale runner unexpectedly advanced the order');
     expect(stale.error.code).toBe('CONFLICT');
 
-    const unchanged = repo.findById(id);
+    const unchanged = await repo.findById(id);
     if (!unchanged.ok) throw unchanged.error;
     expect(unchanged.value?.status).toBe('COLLECTING');
     expect(unchanged.value?.mintTxHash).toBeNull();
   });
 
-  it('records a refund hash when compensation completes', () => {
+  it('records a refund hash when compensation completes', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
     const id = reserved.value.order.id;
 
-    const collecting = repo.updateStatus(id, 'COLLECTING', {
+    const collecting = await repo.updateStatus(id, 'COLLECTING', {
       collectTxHash: 'collect-hash',
     });
     if (!collecting.ok) throw collecting.error;
 
-    const refunded = repo.updateStatus(id, 'REFUNDED', {
+    const refunded = await repo.updateStatus(id, 'REFUNDED', {
       refundTxHash: 'refund-hash',
     });
     if (!refunded.ok) throw refunded.error;
@@ -202,21 +202,21 @@ describe('SqliteOrderRepository', () => {
     expect(refunded.value.refundTxHash).toBe('refund-hash');
   });
 
-  it('records burn and payout hashes through the redeem statuses', () => {
+  it('records burn and payout hashes through the redeem statuses', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
+    const reserved = await repo.reserve(KEY, { ...ORDER, kind: 'redeem' });
     if (!reserved.ok) throw reserved.error;
     const id = reserved.value.order.id;
 
-    const burning = repo.updateStatus(id, 'BURNING', {
+    const burning = await repo.updateStatus(id, 'BURNING', {
       burnTxHash: 'burn-hash',
     });
     if (!burning.ok) throw burning.error;
     expect(burning.value.status).toBe('BURNING');
     expect(burning.value.burnTxHash).toBe('burn-hash');
 
-    const paying = repo.updateStatus(id, 'PAYING', {
+    const paying = await repo.updateStatus(id, 'PAYING', {
       payoutTxHash: 'payout-hash',
     });
     if (!paying.ok) throw paying.error;
@@ -224,34 +224,34 @@ describe('SqliteOrderRepository', () => {
     expect(paying.value.burnTxHash).toBe('burn-hash');
     expect(paying.value.payoutTxHash).toBe('payout-hash');
 
-    const settled = repo.updateStatus(id, 'SETTLED');
+    const settled = await repo.updateStatus(id, 'SETTLED');
     if (!settled.ok) throw settled.error;
     expect(settled.value.status).toBe('SETTLED');
     expect(settled.value.payoutTxHash).toBe('payout-hash');
   });
 
-  it('rejects illegal transitions and unknown order ids', () => {
+  it('rejects illegal transitions and unknown order ids', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
 
-    const illegal = repo.updateStatus(reserved.value.order.id, 'SETTLED');
+    const illegal = await repo.updateStatus(reserved.value.order.id, 'SETTLED');
     if (illegal.ok) throw new Error('expected illegal transition to fail');
     expect(illegal.error.code).toBe('CONFLICT');
 
-    const missing = repo.updateStatus('ord-missing', 'COLLECTING');
+    const missing = await repo.updateStatus('ord-missing', 'COLLECTING');
     if (missing.ok) throw new Error('expected missing order to fail');
     expect(missing.error.code).toBe('NOT_FOUND');
   });
 
-  it('rejects a blank transaction hash', () => {
+  it('rejects a blank transaction hash', async () => {
     const { repo } = setup();
 
-    const reserved = repo.reserve(KEY, ORDER);
+    const reserved = await repo.reserve(KEY, ORDER);
     if (!reserved.ok) throw reserved.error;
 
-    const result = repo.updateStatus(reserved.value.order.id, 'COLLECTING', {
+    const result = await repo.updateStatus(reserved.value.order.id, 'COLLECTING', {
       collectTxHash: ' ',
     });
     if (result.ok) throw new Error('expected blank hash to fail');

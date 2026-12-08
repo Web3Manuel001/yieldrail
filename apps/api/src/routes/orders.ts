@@ -108,7 +108,7 @@ export function registerOrderRoutes(
       });
     }
 
-    const found = container.orderRepository.findById(params.data.id);
+    const found = await container.orderRepository.findById(params.data.id);
     if (!found.ok) return sendError(reply, found.error);
     if (found.value === null) {
       return reply.status(404).send({

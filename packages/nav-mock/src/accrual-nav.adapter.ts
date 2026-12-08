@@ -66,7 +66,7 @@ export function createAccrualNavAdapter(options: AccrualNavOptions): NavPort {
   const { clock } = options;
 
   return {
-    getNav(productId: string): Result<bigint, AppError> {
+    async getNav(productId: string): Promise<Result<bigint, AppError>> {
       const id = productId.trim();
       if (id === '') {
         return err(new AppError('VALIDATION', 'Product id is required'));

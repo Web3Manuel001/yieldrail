@@ -23,7 +23,7 @@ async function settle(
     return err(new AppError('INTERNAL', 'Clock returned an invalid date'));
   }
 
-  const posted = deps.ledger.postRedeem({
+  const posted = await deps.ledger.postRedeem({
     orderId: order.id,
     investorId: order.investorId,
     productId: order.productId,
@@ -33,7 +33,7 @@ async function settle(
   });
   if (!posted.ok) return posted;
 
-  const settled = deps.orders.updateStatus(order.id, 'SETTLED', {}, order.status);
+  const settled = await deps.orders.updateStatus(order.id, 'SETTLED', {}, order.status);
   if (!settled.ok) return settled;
 
   const event: DomainEvent<'order.settled', OrderSettledPayload> = {
@@ -96,7 +96,7 @@ async function returnedOnChain(
   }
   if (found.value === null) return ok(null);
 
-  const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+  const updated = await deps.orders.updateStatus(order.id, 'REFUNDED', {
     refundTxHash: found.value,
   }, order.status);
   if (!updated.ok) return updated;

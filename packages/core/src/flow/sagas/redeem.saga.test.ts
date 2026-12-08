@@ -47,10 +47,10 @@ function setup() {
     patch: Record<string, string | null>;
   } = { calls: 0, status: 'PENDING', patch: {} };
   const orders: OrderRepositoryPort = {
-    findById: () => ({ ok: true, value: { ...ORDER, status: state.status } }),
-    findByIdempotencyKey: () => ({ ok: true, value: { ...ORDER, status: state.status } }),
-    reserve: () => ({ ok: true, value: { order: { ...ORDER, status: state.status }, created: false } }),
-    updateStatus: (id, next, patch = {}, expected) => {
+    findById: async () => ({ ok: true, value: { ...ORDER, status: state.status } }),
+    findByIdempotencyKey: async () => ({ ok: true, value: { ...ORDER, status: state.status } }),
+    reserve: async () => ({ ok: true, value: { order: { ...ORDER, status: state.status }, created: false } }),
+    updateStatus: async (id, next, patch = {}, expected) => {
       // Compare-and-set: only the runner holding the current status may advance.
       if (expected !== undefined && expected !== state.status) {
         return { ok: false, error: new AppError('CONFLICT', 'stale runner') };
@@ -77,9 +77,9 @@ function setup() {
     investorLookup: {} as InvestorLookupPort,
     nav: {} as NavPort,
     ledger: {
-      postSubscribe: () => ({ ok: true, value: undefined }),
-      postRedeem: () => ({ ok: true, value: undefined }),
-      getPosition: () => ({ ok: true, value: parseUnits('100') }),
+      postSubscribe: async () => ({ ok: true, value: undefined }),
+      postRedeem: async () => ({ ok: true, value: undefined }),
+      getPosition: async () => ({ ok: true, value: parseUnits('100') }),
     } as unknown as LedgerPort,
     events: {
       publish: async () => undefined,

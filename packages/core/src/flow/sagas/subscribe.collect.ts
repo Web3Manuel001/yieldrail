@@ -84,7 +84,7 @@ export async function collect(
         );
       }
       if (found.value !== null) {
-        return deps.orders.updateStatus(order.id, 'COLLECTING', {
+        return await deps.orders.updateStatus(order.id, 'COLLECTING', {
           collectTxHash: found.value,
         }, order.status);
       }
@@ -105,7 +105,7 @@ export async function collect(
     );
   }
 
-  return deps.orders.updateStatus(order.id, 'COLLECTING', {
+  return await deps.orders.updateStatus(order.id, 'COLLECTING', {
     collectTxHash: paid.value,
   }, order.status);
 }

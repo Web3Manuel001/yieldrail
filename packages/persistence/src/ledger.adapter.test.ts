@@ -21,10 +21,10 @@ afterEach(() => {
 });
 
 describe('SqliteLedgerAdapter', () => {
-  it('posts balanced USDC and USTBL legs for a subscription', () => {
+  it('posts balanced USDC and USTBL legs for a subscription', async () => {
     const { db, ledger } = setup();
 
-    const result = ledger.postSubscribe({
+    const result = await ledger.postSubscribe({
       orderId: 'ord-1',
       investorId: 'inv-1',
       productId: 'USTBL',
@@ -63,7 +63,7 @@ describe('SqliteLedgerAdapter', () => {
     expect(byKey.get('USTBL:CREDIT')).toBe(995_000_000n);
   });
 
-  it('is idempotent per order and does not duplicate the journal entry', () => {
+  it('is idempotent per order and does not duplicate the journal entry', async () => {
     const { db, ledger } = setup();
     const input = {
       orderId: 'ord-1',
@@ -74,8 +74,8 @@ describe('SqliteLedgerAdapter', () => {
       effectiveDate: '2026-11-23',
     };
 
-    const first = ledger.postSubscribe(input);
-    const second = ledger.postSubscribe(input);
+    const first = await ledger.postSubscribe(input);
+    const second = await ledger.postSubscribe(input);
     if (!first.ok) throw first.error;
     if (!second.ok) throw second.error;
 
@@ -90,10 +90,10 @@ describe('SqliteLedgerAdapter', () => {
     expect(lines.count).toBe(4n);
   });
 
-  it('posts a balanced redemption and tracks the investor position', () => {
+  it('posts a balanced redemption and tracks the investor position', async () => {
     const { db, ledger } = setup();
 
-    const subscribed = ledger.postSubscribe({
+    const subscribed = await ledger.postSubscribe({
       orderId: 'ord-1',
       investorId: 'inv-1',
       productId: 'USTBL',
@@ -103,11 +103,11 @@ describe('SqliteLedgerAdapter', () => {
     });
     if (!subscribed.ok) throw subscribed.error;
 
-    const before = ledger.getPosition('inv-1', 'USTBL');
+    const before = await ledger.getPosition('inv-1', 'USTBL');
     if (!before.ok) throw before.error;
     expect(before.value).toBe(parseUnits('100'));
 
-    const redeemed = ledger.postRedeem({
+    const redeemed = await ledger.postRedeem({
       orderId: 'ord-2',
       investorId: 'inv-1',
       productId: 'USTBL',
@@ -117,7 +117,7 @@ describe('SqliteLedgerAdapter', () => {
     });
     if (!redeemed.ok) throw redeemed.error;
 
-    const after = ledger.getPosition('inv-1', 'USTBL');
+    const after = await ledger.getPosition('inv-1', 'USTBL');
     if (!after.ok) throw after.error;
     expect(after.value).toBe(parseUnits('60'));
 
@@ -143,7 +143,7 @@ describe('SqliteLedgerAdapter', () => {
     expect(byKey.get('USTBL:CREDIT')).toBe(parseUnits('40'));
   });
 
-  it('is idempotent per redemption order', () => {
+  it('is idempotent per redemption order', async () => {
     const { db, ledger } = setup();
     const input = {
       orderId: 'ord-2',
@@ -154,8 +154,8 @@ describe('SqliteLedgerAdapter', () => {
       effectiveDate: '2026-11-24',
     };
 
-    const first = ledger.postRedeem(input);
-    const second = ledger.postRedeem(input);
+    const first = await ledger.postRedeem(input);
+    const second = await ledger.postRedeem(input);
     if (!first.ok) throw first.error;
     if (!second.ok) throw second.error;
 
@@ -170,22 +170,22 @@ describe('SqliteLedgerAdapter', () => {
     expect(lines.count).toBe(4n);
   });
 
-  it('returns zero for an investor with no posted position', () => {
+  it('returns zero for an investor with no posted position', async () => {
     const { ledger } = setup();
 
-    const position = ledger.getPosition('inv-unknown', 'USTBL');
+    const position = await ledger.getPosition('inv-unknown', 'USTBL');
     if (!position.ok) throw position.error;
     expect(position.value).toBe(0n);
 
-    const blank = ledger.getPosition(' ', 'USTBL');
+    const blank = await ledger.getPosition(' ', 'USTBL');
     if (blank.ok) throw new Error('expected a blank investor id to fail');
     expect(blank.error.code).toBe('VALIDATION');
   });
 
-  it('posts contributions to investor_contributions, never investor_cash', () => {
+  it('posts contributions to investor_contributions, never investor_cash', async () => {
     const { db, ledger } = setup();
 
-    const result = ledger.postSubscribe({
+    const result = await ledger.postSubscribe({
       orderId: 'ord-9',
       investorId: 'inv-1',
       productId: 'USTBL',

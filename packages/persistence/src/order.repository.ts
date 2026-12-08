@@ -43,10 +43,10 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     this.generateId = options.generateId ?? randomUUID;
   }
 
-  reserve(
+  async reserve(
     idempotencyKey: string,
     input: ReserveOrderInput,
-  ): Result<ReservedOrder, AppError> {
+  ): Promise<Result<ReservedOrder, AppError>> {
     const now = this.now();
     if (Number.isNaN(now.getTime())) {
       return err(new AppError('VALIDATION', 'Order clock returned an invalid date'));
@@ -127,12 +127,12 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     }
   }
 
-  updateStatus(
+  async updateStatus(
     id: string,
     status: OrderStatus,
     patch: UpdateOrderStatusPatch = {},
     expectedStatus?: OrderStatus,
-  ): Result<Order, AppError> {
+  ): Promise<Result<Order, AppError>> {
     const collectTxHash = cleanHash(patch.collectTxHash);
     const mintTxHash = cleanHash(patch.mintTxHash);
     const refundTxHash = cleanHash(patch.refundTxHash);
@@ -211,7 +211,7 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     }
   }
 
-  findById(id: string): Result<Order | null, AppError> {
+  async findById(id: string): Promise<Result<Order | null, AppError>> {
     try {
       const row = this.findByIdRow(id);
       return ok(row === undefined ? null : toOrder(row));
@@ -220,9 +220,9 @@ export class SqliteOrderRepository implements OrderRepositoryPort {
     }
   }
 
-  findByIdempotencyKey(
+  async findByIdempotencyKey(
     idempotencyKey: string,
-  ): Result<Order | null, AppError> {
+  ): Promise<Result<Order | null, AppError>> {
     try {
       const row = this.db
         .prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE idempotency_key = ?`)

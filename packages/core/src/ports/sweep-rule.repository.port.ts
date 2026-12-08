@@ -18,10 +18,10 @@ export interface SweepRuleRepositoryPort {
    * Create the rule for (investorId, productId), or update that rule in place
    * when one already exists. The stored id stays stable across updates.
    */
-  save(input: SaveSweepRuleInput): Result<SweepRule, AppError>;
+  save(input: SaveSweepRuleInput): Promise<Result<SweepRule, AppError>>;
 
-  listByInvestor(investorId: string): Result<SweepRule[], AppError>;
+  listByInvestor(investorId: string): Promise<Result<SweepRule[], AppError>>;
 
   /** Every rule, enabled or not; the use-case decides what to skip. */
-  list(): Result<SweepRule[], AppError>;
+  list(): Promise<Result<SweepRule[], AppError>>;
 }

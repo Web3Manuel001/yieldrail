@@ -27,8 +27,10 @@ export interface CreateSweepRuleDeps {
 export class CreateSweepRule {
   constructor(private readonly deps: CreateSweepRuleDeps) {}
 
-  execute(input: CreateSweepRuleInput): Result<SweepRule, AppError> {
-    const investor = this.deps.investorLookup.findById(input.investorId);
+  async execute(
+    input: CreateSweepRuleInput,
+  ): Promise<Result<SweepRule, AppError>> {
+    const investor = await this.deps.investorLookup.findById(input.investorId);
     if (!investor.ok) return investor;
     if (investor.value === null) {
       return err(
@@ -36,7 +38,7 @@ export class CreateSweepRule {
       );
     }
 
-    const policy = this.deps.policy.getPolicy(input.productId);
+    const policy = await this.deps.policy.getPolicy(input.productId);
     if (!policy.ok) return policy;
 
     const thresholds = sweepThresholds(
@@ -45,7 +47,7 @@ export class CreateSweepRule {
     );
     if (!thresholds.ok) return thresholds;
 
-    return this.deps.rules.save({
+    return await this.deps.rules.save({
       investorId: investor.value.id,
       productId: policy.value.productId,
       keepIdleMinor: thresholds.value.keepIdleMinor,

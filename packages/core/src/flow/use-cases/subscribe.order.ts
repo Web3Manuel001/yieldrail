@@ -63,7 +63,7 @@ export class SubscribeOrder {
       return err(new AppError('VALIDATION', 'USDC amount must be positive'));
     }
 
-    const investorResult = this.deps.investorLookup.findById(input.investorId);
+    const investorResult = await this.deps.investorLookup.findById(input.investorId);
     if (!investorResult.ok) return investorResult;
     if (investorResult.value === null) {
       return err(
@@ -72,7 +72,7 @@ export class SubscribeOrder {
     }
     const investor = investorResult.value;
 
-    const eligibility = this.deps.investors.findEligibility(
+    const eligibility = await this.deps.investors.findEligibility(
       investor.id,
       input.productId,
     );
@@ -86,7 +86,7 @@ export class SubscribeOrder {
       );
     }
 
-    const navResult = this.deps.nav.getNav(input.productId);
+    const navResult = await this.deps.nav.getNav(input.productId);
     if (!navResult.ok) return navResult;
     if (navResult.value <= 0n) {
       return err(new AppError('INTERNAL', 'NAV must be positive'));
@@ -101,7 +101,7 @@ export class SubscribeOrder {
       return err(new AppError('VALIDATION', 'USDC amount is below one share'));
     }
 
-    const reserved = this.deps.orders.reserve(input.idempotencyKey, {
+    const reserved = await this.deps.orders.reserve(input.idempotencyKey, {
       kind: 'subscribe',
       investorId: investor.id,
       productId: input.productId,

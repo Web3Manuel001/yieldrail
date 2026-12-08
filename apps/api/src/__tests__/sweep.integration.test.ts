@@ -58,14 +58,18 @@ async function sweepTick(h: Harness, runId: string) {
   return result.value.outcomes;
 }
 
-function orderForKey(h: Harness, key: string) {
-  const found = h.container.orderRepository.findByIdempotencyKey(key);
+async function orderForKey(h: Harness, key: string) {
+  const found = await h.container.orderRepository.findByIdempotencyKey(key);
   if (!found.ok) throw found.error;
   return found.value;
 }
 
-function positionOf(h: Harness, investorId: string, asset: string): bigint {
-  const position = h.container.ledger.getPosition(investorId, asset);
+async function positionOf(
+  h: Harness,
+  investorId: string,
+  asset: string,
+): Promise<bigint> {
+  const position = await h.container.ledger.getPosition(investorId, asset);
   if (!position.ok) throw position.error;
   return position.value;
 }
@@ -96,10 +100,10 @@ describe('run-sweep use-case', () => {
     });
 
     const key = `sweep:${rule.id}:${RUN_ID}`;
-    const order = orderForKey(h, key);
+    const order = await orderForKey(h, key);
     expect(order?.status).toBe('SETTLED');
     expect(order?.usdcAmountMinor).toBe(EXCESS_50);
-    expect(positionOf(h, INVESTOR_ID, 'USTBL')).toBe(EXCESS_50);
+    expect(await positionOf(h, INVESTOR_ID, 'USTBL')).toBe(EXCESS_50);
     expect(eventTypes(h)).toContain('sweep.executed');
     expect(h.eventBus.events.at(-1)?.payload).toMatchObject({
       ruleId: rule.id,
@@ -123,7 +127,7 @@ describe('run-sweep use-case', () => {
       { ruleId: rule.id, status: 'skipped', reason: 'below-threshold' },
     ]);
     expect(h.submitted).toHaveLength(before);
-    expect(orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
+    expect(await orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
   });
 
   it('skips a sub-minimum excess as dust without creating an order', async () => {
@@ -144,7 +148,7 @@ describe('run-sweep use-case', () => {
       { ruleId: rule.id, status: 'skipped', reason: 'dust' },
     ]);
     expect(h.submitted).toHaveLength(before);
-    expect(orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
+    expect(await orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
   });
 
   it('skips a disabled rule', async () => {
@@ -163,7 +167,7 @@ describe('run-sweep use-case', () => {
       { ruleId: rule.id, status: 'skipped', reason: 'disabled' },
     ]);
     expect(h.submitted).toHaveLength(before);
-    expect(orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
+    expect(await orderForKey(h, `sweep:${rule.id}:${RUN_ID}`)).toBeNull();
   });
 
   it('does not let one rule failure stop the other rules', async () => {
@@ -197,10 +201,10 @@ describe('run-sweep use-case', () => {
     expect(
       outcomes.find((outcome) => outcome.ruleId === broken.id),
     ).toMatchObject({ status: 'failed', code: 'CHAIN' });
-    expect(orderForKey(h, `sweep:${healthy.id}:${RUN_ID}`)?.status).toBe(
+    expect((await orderForKey(h, `sweep:${healthy.id}:${RUN_ID}`))?.status).toBe(
       'SETTLED',
     );
-    expect(orderForKey(h, `sweep:${broken.id}:${RUN_ID}`)).toBeNull();
+    expect(await orderForKey(h, `sweep:${broken.id}:${RUN_ID}`)).toBeNull();
   });
 
   it('replays the same tick without a second subscribe', async () => {

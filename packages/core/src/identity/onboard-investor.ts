@@ -64,7 +64,7 @@ export class OnboardInvestor {
     if (!investorResult.ok) return investorResult;
     const investor = investorResult.value;
 
-    const existing = this.deps.investors.findEligibility(
+    const existing = await this.deps.investors.findEligibility(
       investor.id,
       input.productId,
     );
@@ -87,7 +87,7 @@ export class OnboardInvestor {
       });
     }
 
-    const policyResult = this.deps.policy.getPolicy(input.productId);
+    const policyResult = await this.deps.policy.getPolicy(input.productId);
     if (!policyResult.ok) return policyResult;
     const policy = policyResult.value;
 
@@ -117,7 +117,7 @@ export class OnboardInvestor {
     );
     if (!authorized.ok) return authorized;
 
-    const saved = this.deps.investors.saveOnboarded(
+    const saved = await this.deps.investors.saveOnboarded(
       investor,
       passport.value,
       authorized.value,

@@ -784,3 +784,45 @@ Agent: complete — awaiting reviewer verdict. Cut from `main` (`ac59ae5`), reba
 ### Port diffs
 
 **None.** No port changed; `order.repository.port.ts` / `sweep-rule.repository.port.ts` / `kyc.port.ts` diffs are import lines only.
+
+
+## Task 2a — async persistence ports (`task/async-persistence-ports`)
+
+Agent: complete — awaiting reviewer verdict.
+
+Scope (BREAKING port change — the sanctioned exception to additive-only port evolution, reviewer-approved for this task):
+
+- All 7 in-scope ports now return `Promise<Result<…>>` — 15 methods total: `OrderRepositoryPort` (`reserve`, `updateStatus`, `findById`, `findByIdempotencyKey`), `InvestorRepositoryPort` (`findEligibility`, `saveOnboarded`), `InvestorLookupPort` (`findById`), `SweepRuleRepositoryPort` (`save`, `listByInvestor`, `list`), `LedgerPort` (`postSubscribe`, `postRedeem`, `getPosition`), `NavPort` (`getNav`), `PolicyPort` (`getPolicy`).
+- `await` inserted at every call site: `packages/core` (`flow/`, `books/`, `identity/`), `apps/api` routes + integration tests, `packages/persistence` tests, `packages/nav-mock` tests. No logic edits anywhere — each changed line is a signature, an `async` keyword, or an inserted `await`.
+- Two non-port functions became async because a port call sits inside them: `CreateSweepRule.execute` (the only sync use-case; its route caller now awaits) and `readPositions` (route caller now awaits). Every other use-case/route handler was already async.
+- Adapters converted by adding `async` only — method bodies byte-identical (synchronous SQLite/mock work still runs synchronously; the result is wrapped in a resolved promise). All internal `throw`s remain inside `try → err(mapSqliteError(…))`, so semantics are unchanged.
+- Test fakes for `OrderRepositoryPort`/`LedgerPort` in `subscribe.saga.test.ts` / `redeem.saga.test.ts` made async — a fake-implementation update required by the new port shape, not a test weakening (no assertion, fixture value, or expectation changed).
+
+### Port diffs
+
+| Port | Before | After |
+|---|---|---|
+| `OrderRepositoryPort.reserve/updateStatus/findById/findByIdempotencyKey` | `Result<…>` | `Promise<Result<…>>` |
+| `InvestorRepositoryPort.findEligibility/saveOnboarded` | `Result<…>` | `Promise<Result<…>>` |
+| `InvestorLookupPort.findById` | `Result<…>` | `Promise<Result<…>>` |
+| `SweepRuleRepositoryPort.save/listByInvestor/list` | `Result<…>` | `Promise<Result<…>>` |
+| `LedgerPort.postSubscribe/postRedeem/getPosition` | `Result<…>` | `Promise<Result<…>>` |
+| `NavPort.getNav` | `Result<…>` | `Promise<Result<…>>` |
+| `PolicyPort.getPolicy` | `Result<…>` | `Promise<Result<…>>` |
+
+No other port changed (`ChainPort`, `KycPort`, clock/event ports untouched). No parameter, generic, error code, or return payload changed — only the wrapper.
+
+### Proof of safety
+
+- `pnpm typecheck`: **8/8** workspace projects green, 0 errors; safety flags untouched.
+- `pnpm test`: **44 files / 244 tests pass — exact baseline** (`main` = `08b932c`). Sorted test-file list set-identical to `main` (no test deleted, added, or weakened).
+- Barrel export dump (TypeScript API, `packages/core/src/index.ts`): **main 99 → branch 99, byte-identical** — zero exports added, removed, or renamed.
+- `git diff` audit: 45 files, +299/−274 — port signatures, `async` keywords, `await` insertions, and the two fake/`navOf`/`orderForKey`/`positionOf` helper updates only. Repo-wide grep: zero unawaited calls to any of the 15 methods.
+- Crown jewels untouched — `money.ts`, `0001_ledger.sql`, `result.ts`, `errors.ts`, `chain.port.ts` absent from the diff.
+- Line caps: no production file grew; the five files over 250 lines are test files byte-count-identical to `main` (pre-existing).
+- Money stays bigint minor units; no numeric literal changed anywhere; no secrets committed; ledger schema untouched; TESTNET ONLY.
+
+### Notes
+
+- SQLite adapter stays synchronous internally by design (task scope); Task 2b (Postgres migrations + `pg` adapter implementing these now-async ports) is queued behind this merge.
+- Semantics: `async` functions convert synchronous throws to rejected promises, but every persistence `throw` is already caught and mapped to `Result.err` inside the method body — observable behaviour is identical (proven by the unchanged 244).

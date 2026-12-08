@@ -25,22 +25,24 @@ function fakeClock(startMs: number = START.getTime()): FakeClock {
   };
 }
 
-function navAt(adapter: ReturnType<typeof createAccrualNavAdapter>): bigint {
-  const result = adapter.getNav('USTBL');
+async function navAt(
+  adapter: ReturnType<typeof createAccrualNavAdapter>,
+): Promise<bigint> {
+  const result = await adapter.getNav('USTBL');
   if (!result.ok) throw result.error;
   return result.value;
 }
 
 describe('accrual NAV adapter', () => {
-  it('starts at the base when the clock is at startedAt', () => {
+  it('starts at the base when the clock is at startedAt', async () => {
     const nav = createAccrualNavAdapter({
       startedAt: START,
       clock: fakeClock(),
     });
-    expect(navAt(nav)).toBe(STROOPS_PER_UNIT);
+    expect(await navAt(nav)).toBe(STROOPS_PER_UNIT);
   });
 
-  it('accrues the configured annual rate over whole days', () => {
+  it('accrues the configured annual rate over whole days', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -49,12 +51,12 @@ describe('accrual NAV adapter', () => {
     });
 
     clock.advanceDays(365);
-    expect(navAt(nav)).toBe(10_500_000n); // 1.0000000 + 5%
+    expect(await navAt(nav)).toBe(10_500_000n); // 1.0000000 + 5%
     clock.advanceDays(365);
-    expect(navAt(nav)).toBe(11_000_000n); // two years at 5%
+    expect(await navAt(nav)).toBe(11_000_000n); // two years at 5%
   });
 
-  it('accrues from a configured base', () => {
+  it('accrues from a configured base', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -64,10 +66,10 @@ describe('accrual NAV adapter', () => {
     });
 
     clock.advanceDays(365);
-    expect(navAt(nav)).toBe(21_000_000n);
+    expect(await navAt(nav)).toBe(21_000_000n);
   });
 
-  it('rounds growth down to the last stroop', () => {
+  it('rounds growth down to the last stroop', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -76,10 +78,10 @@ describe('accrual NAV adapter', () => {
     });
 
     clock.advanceDays(1);
-    expect(navAt(nav)).toBe(10_000_002n);
+    expect(await navAt(nav)).toBe(10_000_002n);
   });
 
-  it('accrues continuously below the day boundary', () => {
+  it('accrues continuously below the day boundary', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -99,11 +101,11 @@ describe('accrual NAV adapter', () => {
     for (const [at, expected] of samples) {
       clock.advanceMs(at - elapsed);
       elapsed = at;
-      expect(navAt(nav)).toBe(expected);
+      expect(await navAt(nav)).toBe(expected);
     }
   });
 
-  it('accelerates elapsed time with a configured scale', () => {
+  it('accelerates elapsed time with a configured scale', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -114,12 +116,12 @@ describe('accrual NAV adapter', () => {
 
     // 10 real seconds ≈ 10 simulated days at 86400x (1 s ≈ 1 day).
     clock.advanceMs(10_000);
-    const accelerated = navAt(nav);
+    const accelerated = await navAt(nav);
     expect(accelerated).toBeGreaterThan(STROOPS_PER_UNIT); // strictly climbs
     expect(accelerated).toBe(10_013_698n); // +10 days at 5% = floor(13698.63)
   });
 
-  it('leaves real-time accrual unchanged when the scale is 1', () => {
+  it('leaves real-time accrual unchanged when the scale is 1', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -130,10 +132,10 @@ describe('accrual NAV adapter', () => {
 
     // 10 s at 5% accrues floor(0.158) stroops — not yet one stroop.
     clock.advanceMs(10_000);
-    expect(navAt(nav)).toBe(STROOPS_PER_UNIT);
+    expect(await navAt(nav)).toBe(STROOPS_PER_UNIT);
   });
 
-  it('increases monotonically with elapsed time', () => {
+  it('increases monotonically with elapsed time', async () => {
     const clock = fakeClock();
     const nav = createAccrualNavAdapter({
       startedAt: START,
@@ -146,13 +148,13 @@ describe('accrual NAV adapter', () => {
     for (const days of [0, 1, 2, 30, 180, 365, 730]) {
       clock.advanceDays(days - previousDays);
       previousDays = days;
-      const current = navAt(nav);
+      const current = await navAt(nav);
       expect(current).toBeGreaterThan(previous);
       previous = current;
     }
   });
 
-  it('produces the same NAV for the same inputs', () => {
+  it('produces the same NAV for the same inputs', async () => {
     const clockA = fakeClock();
     const clockB = fakeClock();
     const one = createAccrualNavAdapter({ startedAt: START, clock: clockA });
@@ -160,30 +162,30 @@ describe('accrual NAV adapter', () => {
 
     clockA.advanceDays(100);
     clockB.advanceDays(100);
-    expect(navAt(one)).toBe(navAt(two));
-    expect(navAt(one)).toBe(navAt(one));
+    expect(await navAt(one)).toBe(await navAt(two));
+    expect(await navAt(one)).toBe(await navAt(one));
 
     // A third adapter built later with the same inputs agrees exactly.
     const three = createAccrualNavAdapter({ startedAt: START, clock: clockA });
-    expect(navAt(three)).toBe(navAt(one));
+    expect(await navAt(three)).toBe(await navAt(one));
   });
 
-  it('stays at the base when the clock precedes startedAt', () => {
+  it('stays at the base when the clock precedes startedAt', async () => {
     const clock = fakeClock(START.getTime() - 30 * DAY_MS);
     const nav = createAccrualNavAdapter({
       startedAt: START,
       clock,
       annualRateBps: 500n,
     });
-    expect(navAt(nav)).toBe(STROOPS_PER_UNIT);
+    expect(await navAt(nav)).toBe(STROOPS_PER_UNIT);
   });
 
-  it('rejects a blank product id', () => {
+  it('rejects a blank product id', async () => {
     const nav = createAccrualNavAdapter({
       startedAt: START,
       clock: fakeClock(),
     });
-    const blank = nav.getNav(' ');
+    const blank = await nav.getNav(' ');
     if (blank.ok) throw new Error('expected a blank product id to fail');
     expect(blank.error.code).toBe('VALIDATION');
   });
@@ -226,7 +228,7 @@ describe('accrual NAV adapter', () => {
     ).toThrow(RangeError);
   });
 
-  it('reads only the injected clock', () => {
+  it('reads only the injected clock', async () => {
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => {
       throw new Error('Date.now() must not be read');
     });
@@ -236,7 +238,7 @@ describe('accrual NAV adapter', () => {
     const nav = createAccrualNavAdapter({ startedAt: START, clock });
     let value: bigint;
     try {
-      value = navAt(nav);
+      value = await navAt(nav);
     } finally {
       spy.mockRestore();
     }

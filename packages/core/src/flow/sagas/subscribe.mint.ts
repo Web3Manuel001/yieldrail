@@ -40,7 +40,7 @@ export async function mint(
     );
   }
   if (priorRefund.value !== null) {
-    const updated = deps.orders.updateStatus(order.id, 'REFUNDED', {
+    const updated = await deps.orders.updateStatus(order.id, 'REFUNDED', {
       refundTxHash: priorRefund.value,
     }, order.status);
     if (!updated.ok) return updated;
@@ -109,7 +109,7 @@ export async function mint(
         );
       }
       if (found.value !== null) {
-        return deps.orders.updateStatus(order.id, 'MINTING', {
+        return await deps.orders.updateStatus(order.id, 'MINTING', {
           mintTxHash: found.value,
         }, order.status);
       }
@@ -135,7 +135,7 @@ export async function mint(
     );
   }
 
-  return deps.orders.updateStatus(order.id, 'MINTING', {
+  return await deps.orders.updateStatus(order.id, 'MINTING', {
     mintTxHash: minted.value,
   }, order.status);
 }

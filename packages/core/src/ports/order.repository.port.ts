@@ -38,7 +38,7 @@ export interface OrderRepositoryPort {
   reserve(
     idempotencyKey: string,
     input: ReserveOrderInput,
-  ): Result<ReservedOrder, AppError>;
+  ): Promise<Result<ReservedOrder, AppError>>;
 
   /**
    * Advance the order through the state machine, optionally recording hashes.
@@ -51,11 +51,11 @@ export interface OrderRepositoryPort {
     status: OrderStatus,
     patch?: UpdateOrderStatusPatch,
     expectedStatus?: OrderStatus,
-  ): Result<Order, AppError>;
+  ): Promise<Result<Order, AppError>>;
 
-  findById(id: string): Result<Order | null, AppError>;
+  findById(id: string): Promise<Result<Order | null, AppError>>;
 
   findByIdempotencyKey(
     idempotencyKey: string,
-  ): Result<Order | null, AppError>;
+  ): Promise<Result<Order | null, AppError>>;
 }
